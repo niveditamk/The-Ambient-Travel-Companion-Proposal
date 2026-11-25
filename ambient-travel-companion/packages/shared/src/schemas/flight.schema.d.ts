@@ -1,0 +1,86 @@
+import { z } from 'zod';
+export declare const FlightStatusSchema: z.ZodEnum<["SCHEDULED", "BOARDING", "DEPARTED", "ENROUTE", "LANDED", "CANCELLED", "DIVERTED"]>;
+export type ValidatedFlightStatus = z.infer<typeof FlightStatusSchema>;
+export declare const FlightLegSchema: z.ZodObject<{
+    id: z.ZodString;
+    tripId: z.ZodString;
+    flightNumber: z.ZodString;
+    airline: z.ZodString;
+    departureAirport: z.ZodString;
+    arrivalAirport: z.ZodString;
+    scheduledDeparture: z.ZodString;
+    scheduledArrival: z.ZodString;
+    actualDeparture: z.ZodOptional<z.ZodString>;
+    actualArrival: z.ZodOptional<z.ZodString>;
+    status: z.ZodEnum<["SCHEDULED", "BOARDING", "DEPARTED", "ENROUTE", "LANDED", "CANCELLED", "DIVERTED"]>;
+    delayMinutes: z.ZodNumber;
+    delayReason: z.ZodOptional<z.ZodString>;
+    gate: z.ZodOptional<z.ZodString>;
+    terminal: z.ZodOptional<z.ZodString>;
+    equipment: z.ZodOptional<z.ZodString>;
+    legOrder: z.ZodNumber;
+    isConnection: z.ZodBoolean;
+}, "strip", z.ZodTypeAny, {
+    id: string;
+    status: "CANCELLED" | "SCHEDULED" | "BOARDING" | "DEPARTED" | "ENROUTE" | "LANDED" | "DIVERTED";
+    flightNumber: string;
+    airline: string;
+    departureAirport: string;
+    arrivalAirport: string;
+    tripId: string;
+    delayMinutes: number;
+    scheduledDeparture: string;
+    scheduledArrival: string;
+    legOrder: number;
+    isConnection: boolean;
+    delayReason?: string | undefined;
+    actualDeparture?: string | undefined;
+    actualArrival?: string | undefined;
+    gate?: string | undefined;
+    terminal?: string | undefined;
+    equipment?: string | undefined;
+}, {
+    id: string;
+    status: "CANCELLED" | "SCHEDULED" | "BOARDING" | "DEPARTED" | "ENROUTE" | "LANDED" | "DIVERTED";
+    flightNumber: string;
+    airline: string;
+    departureAirport: string;
+    arrivalAirport: string;
+    tripId: string;
+    delayMinutes: number;
+    scheduledDeparture: string;
+    scheduledArrival: string;
+    legOrder: number;
+    isConnection: boolean;
+    delayReason?: string | undefined;
+    actualDeparture?: string | undefined;
+    actualArrival?: string | undefined;
+    gate?: string | undefined;
+    terminal?: string | undefined;
+    equipment?: string | undefined;
+}>;
+export type ValidatedFlightLeg = z.infer<typeof FlightLegSchema>;
+export declare const FlightStatusResponseSchema: z.ZodObject<{
+    currentStatus: z.ZodEnum<["SCHEDULED", "BOARDING", "DEPARTED", "ENROUTE", "LANDED", "CANCELLED", "DIVERTED"]>;
+    gateTime: z.ZodOptional<z.ZodString>;
+    estimatedLanding: z.ZodString;
+    delayMinutes: z.ZodNumber;
+    delayReason: z.ZodOptional<z.ZodString>;
+    equipment: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    delayMinutes: number;
+    currentStatus: "CANCELLED" | "SCHEDULED" | "BOARDING" | "DEPARTED" | "ENROUTE" | "LANDED" | "DIVERTED";
+    estimatedLanding: string;
+    delayReason?: string | undefined;
+    equipment?: string | undefined;
+    gateTime?: string | undefined;
+}, {
+    delayMinutes: number;
+    currentStatus: "CANCELLED" | "SCHEDULED" | "BOARDING" | "DEPARTED" | "ENROUTE" | "LANDED" | "DIVERTED";
+    estimatedLanding: string;
+    delayReason?: string | undefined;
+    equipment?: string | undefined;
+    gateTime?: string | undefined;
+}>;
+export type ValidatedFlightStatusResponse = z.infer<typeof FlightStatusResponseSchema>;
+//# sourceMappingURL=flight.schema.d.ts.map

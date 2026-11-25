@@ -1,0 +1,34 @@
+{
+  "name": "Scenario D: Cancellation",
+  "description": "Cancelled flight with zero arrival probability",
+  "tripId": "trip-scenario-d",
+  "legs": [
+    {
+      "id": "leg-1",
+      "flightNumber": "DL300",
+      "departureAirport": "ORD",
+      "arrivalAirport": "ATL",
+      "scheduledDeparture": 1700000000000,
+      "scheduledArrival": 1700001800000,
+      "actualArrival": null,
+      "delayMinutes": null,
+      "status": "CANCELLED",
+      "legOrder": 0,
+      "isConnection": 0
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meet-1",
+      "title": "Business Meeting",
+      "scheduledStart": 1700010000000,
+      "scheduledEnd": 1700013600000,
+      "importance": "LOW",
+      "flexibility": "FLEXIBLE"
+    }
+  ],
+  "expectedPolicy": "CONNECTION",
+  "expectedAction": "CONNECTION_RECOVERY",
+  "expectedPArrive": 0.0,
+  "expectedPConnection": 0.0
+}

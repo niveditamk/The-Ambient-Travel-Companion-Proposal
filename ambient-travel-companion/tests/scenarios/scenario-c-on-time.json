@@ -1,0 +1,41 @@
+{
+  "name": "Scenario C: On-time flight",
+  "description": "Flight operating on schedule with no delays",
+  "tripId": "trip-test-c",
+  "flightLegs": [
+    {
+      "flightNumber": "BA200",
+      "tripId": "trip-test-c",
+      "status": "ON_TIME",
+      "delayMinutes": 0,
+      "delayReason": null,
+      "scheduledDeparture": "2024-01-15T10:00:00Z",
+      "scheduledArrival": "2024-01-15T13:30:00Z",
+      "actualDeparture": "2024-01-15T10:00:00Z",
+      "actualArrival": "2024-01-15T13:30:00Z",
+      "origin": "LHR",
+      "destination": "JFK",
+      "gate": "B22",
+      "terminal": "4",
+      "equipment": "Airbus A350"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting-c1",
+      "tripId": "trip-test-c",
+      "title": "Client Meeting",
+      "importance": "HIGH",
+      "flexibility": "FLEXIBLE",
+      "attendees": [
+        {"name": "Client Rep", "email": "client@company.com", "isExecutive": false}
+      ]
+    }
+  ],
+  "expectedOutcome": {
+    "policy": "NORMAL",
+    "pArriveByDeadline": 0.95,
+    "pMakeNextLeg": 0.98,
+    "notificationQuality": "high"
+  }
+}

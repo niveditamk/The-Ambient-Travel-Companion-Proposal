@@ -1,0 +1,26 @@
+{
+  "$schema": "https://turbo.build/schema/file-format.json",
+  "globalDependencies": ["package.json", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"],
+  "pipeline": {
+    "build": {
+      "dependsOn": ["^:build"],
+      "outputs": ["dist/**", ".next/**"]
+    },
+    "test": {
+      "dependsOn": ["^:test"],
+      "outputs": ["coverage/**"]
+    },
+    "lint": {
+      "dependsOn": ["^:lint"],
+      "cache": true
+    },
+    "dev": {
+      "dependsOn": ["^:dev"],
+      "cache": false
+    },
+    "upload-docs": {
+      "cache": false,
+      "persistent": true
+    }
+  }
+}

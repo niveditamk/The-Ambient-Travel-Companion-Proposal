@@ -1,0 +1,157 @@
+// ============================================================================
+// Core Enums for Ambient Travel Companion
+// Defined as const objects with TypeScript literal union types
+// ============================================================================
+export const TripStatus = {
+    REGISTERED: 'REGISTERED',
+    MONITORING: 'MONITORING',
+    DISRUPTED: 'DISRUPTED',
+    RECOVERING: 'RECOVERING',
+    COMPLETED: 'COMPLETED',
+    CANCELLED: 'CANCELLED',
+};
+export const FlightStatus = {
+    SCHEDULED: 'SCHEDULED',
+    BOARDING: 'BOARDING',
+    DEPARTED: 'DEPARTED',
+    ENROUTE: 'ENROUTE',
+    LANDED: 'LANDED',
+    CANCELLED: 'CANCELLED',
+    DIVERTED: 'DIVERTED',
+};
+export const EventType = {
+    FLIGHT_STATUS_CHANGED: 'FLIGHT_STATUS_CHANGED',
+    FLIGHT_DELAY_DETECTED: 'FLIGHT_DELAY_DETECTED',
+    FLIGHT_CANCELLED: 'FLIGHT_CANCELLED',
+    GATE_CHANGED: 'GATE_CHANGED',
+    WEATHER_CHANGED: 'WEATHER_CHANGED',
+    TRAFFIC_CHANGED: 'TRAFFIC_CHANGED',
+    MEETING_AT_RISK: 'MEETING_AT_RISK',
+    CONNECTION_AT_RISK: 'CONNECTION_AT_RISK',
+    RECOVERY_PROPOSED: 'RECOVERY_PROPOSED',
+    USER_APPROVED: 'USER_APPROVED',
+    USER_REJECTED: 'USER_REJECTED',
+    RECOVERY_EXECUTED: 'RECOVERY_EXECUTED',
+    RECOVERY_VERIFIED: 'RECOVERY_VERIFIED',
+};
+export const AgentType = {
+    TIME: 'TIME',
+    RISK: 'RISK',
+    IMPACT: 'IMPACT',
+    CONNECTION: 'CONNECTION',
+};
+export const AgentRunStatus = {
+    RUNNING: 'RUNNING',
+    COMPLETED: 'COMPLETED',
+    FAILED: 'FAILED',
+    TIMEOUT: 'TIMEOUT',
+};
+export const DecisionAction = {
+    SILENCE: 'SILENCE',
+    HEADS_UP: 'HEADS_UP',
+    PROPOSE_RECOVERY: 'PROPOSE_RECOVERY',
+    CONNECTION_RECOVERY: 'CONNECTION_RECOVERY',
+};
+export const ApprovalStatus = {
+    PENDING: 'PENDING',
+    APPROVED: 'APPROVED',
+    REJECTED: 'REJECTED',
+    AUTO_APPROVED: 'AUTO_APPROVED',
+    EXPIRED: 'EXPIRED',
+};
+export const ExecutionStatus = {
+    PENDING: 'PENDING',
+    EXECUTING: 'EXECUTING',
+    COMPLETED: 'COMPLETED',
+    FAILED: 'FAILED',
+    ROLLED_BACK: 'ROLLED_BACK',
+};
+export const MeetingImportance = {
+    LOW: 'LOW',
+    MEDIUM: 'MEDIUM',
+    HIGH: 'HIGH',
+    CRITICAL: 'CRITICAL',
+};
+export const MeetingFlexibility = {
+    RIGID: 'RIGID',
+    SOMEWHAT_FLEXIBLE: 'SOMEWHAT_FLEXIBLE',
+    FLEXIBLE: 'FLEXIBLE',
+};
+export const NotificationType = {
+    TRAVELLER_ALERT: 'TRAVELLER_ALERT',
+    ATTENDEE_MESSAGE: 'ATTENDEE_MESSAGE',
+    PROVIDER_REQUEST: 'PROVIDER_REQUEST',
+};
+export const NotificationChannel = {
+    SLACK: 'SLACK',
+    EMAIL: 'EMAIL',
+    SMS: 'SMS',
+    IN_APP: 'IN_APP',
+};
+export const NotificationStatus = {
+    PENDING: 'PENDING',
+    SENT: 'SENT',
+    DELIVERED: 'DELIVERED',
+    READ: 'READ',
+    FAILED: 'FAILED',
+};
+export const TravellerResponse = {
+    CONFIRM_LATE: 'CONFIRM_LATE',
+    ASK_LATER: 'ASK_LATER',
+    ALL_GOOD: 'ALL_GOOD',
+};
+export const TransportationType = {
+    RIDE_HAILING: 'RIDE_HAILING',
+    RENTAL: 'RENTAL',
+    SHUTTLE: 'SHUTTLE',
+    PRIVATE: 'PRIVATE',
+};
+export const TransportationStatus = {
+    PENDING: 'PENDING',
+    BOOKED: 'BOOKED',
+    CONFIRMED: 'CONFIRMED',
+    EN_ROUTE: 'EN_ROUTE',
+    ARRIVED: 'ARRIVED',
+    COMPLETED: 'COMPLETED',
+    CANCELLED: 'CANCELLED',
+};
+export const RecoveryOptionType = {
+    DEFER_30MIN: 'DEFER_30MIN',
+    DEFER_LATER_SLOT: 'DEFER_LATER_SLOT',
+    DEFER_NEXT_DAY: 'DEFER_NEXT_DAY',
+    REBOOK_FLIGHT: 'REBOOK_FLIGHT',
+    CANCEL_MEETING: 'CANCEL_MEETING',
+    MODIFY_HOTEL: 'MODIFY_HOTEL',
+    ADJUST_RIDE: 'ADJUST_RIDE',
+};
+export const RecoveryPlanStatus = {
+    PROPOSED: 'PROPOSED',
+    APPROVED: 'APPROVED',
+    REJECTED: 'REJECTED',
+    EXECUTING: 'EXECUTING',
+    COMPLETED: 'COMPLETED',
+    FAILED: 'FAILED',
+};
+export const VerifierType = {
+    MCP_CONTRACT: 'MCP_CONTRACT',
+    POLLING_LEDGER: 'POLLING_LEDGER',
+    TIME_ARITHMETIC: 'TIME_ARITHMETIC',
+    RISK_BOUNDS: 'RISK_BOUNDS',
+    IMPACT_GOLDEN_SET: 'IMPACT_GOLDEN_SET',
+    CONNECTION_CONSISTENCY: 'CONNECTION_CONSISTENCY',
+    ORCHESTRATOR_DECISION: 'ORCHESTRATOR_DECISION',
+    NOTIFICATION_QUALITY: 'NOTIFICATION_QUALITY',
+    CALENDAR_POSTCONDITION: 'CALENDAR_POSTCONDITION',
+    BOOKING_READBACK: 'BOOKING_READBACK',
+    RIDE_VERIFICATION: 'RIDE_VERIFICATION',
+    HOTEL_VERIFICATION: 'HOTEL_VERIFICATION',
+    POST_ARRIVAL_STATE: 'POST_ARRIVAL_STATE',
+    E2E_VERIFIER: 'E2E_VERIFIER',
+};
+export const FindingSeverity = {
+    INFO: 'INFO',
+    WARNING: 'WARNING',
+    ERROR: 'ERROR',
+    CRITICAL: 'CRITICAL',
+};
+//# sourceMappingURL=enums.js.map

@@ -1,0 +1,48 @@
+{
+  "name": "Scenario F: Late hotel arrival",
+  "description": "Flight delay causes late hotel arrival, requiring modification of reservations",
+  "tripId": "trip-test-f",
+  "flightLegs": [
+    {
+      "flightNumber": "AA100",
+      "tripId": "trip-test-f",
+      "status": "DELAYED",
+      "delayMinutes": 75,
+      "delayReason": "Weather - winter storm",
+      "scheduledDeparture": "2024-01-15T10:00:00Z",
+      "scheduledArrival": "2024-01-15T13:30:00Z",
+      "actualDeparture": "2024-01-15T10:00:00Z",
+      "actualArrival": "2024-01-15T15:15:00Z",
+      "origin": "SFO",
+      "destination": "JFK",
+      "gate": "B22",
+      "terminal": "4",
+      "equipment": "Boeing 777-300ER"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting-f1",
+      "tripId": "trip-test-f",
+      "title": "Hotel Check-in Coordination",
+      "importance": "MEDIUM",
+      "flexibility": "SOMEWHAT_FLEXIBLE",
+      "attendees": [
+        {"name": "Hotel Staff", "email": "frontdesk@hotel.com", "isExecutive": false}
+      ]
+    }
+  ],
+  "hotel": {
+    "checkInTime": "2024-01-15T16:00:00Z",
+    "actualCheckIn": "2024-01-15T17:00:00Z",
+    "baseRate": 180.0,
+    "modificationFee": 35.0,
+    "newTotal": 215.0
+  },
+  "expectedOutcome": {
+    "policy": "WARNING",
+    "pArriveByDeadline": 0.55,
+    "pMakeNextLeg": 0.70,
+    "notificationQuality": "medium"
+  }
+}

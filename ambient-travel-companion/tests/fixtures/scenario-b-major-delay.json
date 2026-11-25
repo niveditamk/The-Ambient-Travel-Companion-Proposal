@@ -1,0 +1,34 @@
+{
+  "name": "Scenario B: Major Delay",
+  "description": "Major 4-hour delay triggering CRITICAL policy",
+  "tripId": "trip-scenario-b",
+  "legs": [
+    {
+      "id": "leg-1",
+      "flightNumber": "AA100",
+      "departureAirport": "JFK",
+      "arrivalAirport": "LAX",
+      "scheduledDeparture": 1700000000000,
+      "scheduledArrival": 1700009600000,
+      "actualArrival": 1700009600000,
+      "delayMinutes": 240,
+      "status": "DELAYED",
+      "legOrder": 0,
+      "isConnection": 0
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meet-1",
+      "title": "Business Meeting",
+      "scheduledStart": 1700010000000,
+      "scheduledEnd": 1700013600000,
+      "importance": "HIGH",
+      "flexibility": "RIGID"
+    }
+  ],
+  "expectedPolicy": "CRITICAL",
+  "expectedAction": "PROPOSE_RECOVERY",
+  "expectedPArrive": 0.30,
+  "expectedPConnection": 0.20
+}

@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ATC: Open Portal Inside VS Code / Edge",
+      "type": "msedge",
+      "request": "launch",
+      "url": "http://127.0.0.1:3001",
+      "webRoot": "${workspaceFolder}/ambient-travel-companion/apps/dashboard"
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --atc-bg-main: #0b1220;
+    --atc-bg-secondary: #111e30;
+    --atc-bg-elevated: #16263a;
+    --atc-bg-card: #192b40;
+    --atc-accent-primary: #20c7b7;
+    --atc-accent-secondary: #55a9ff;
+    --atc-text-primary: #f1f5f9;
+    --atc-text-secondary: #94a3b8;
+    --atc-border: #293b50;
+  }
+
+  body {
+    background-color: var(--atc-bg-main);
+    color: var(--atc-text-primary);
+    @apply min-h-screen font-sans antialiased selection:bg-[#20C7B7]/25 selection:text-[#F1F5F9];
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--atc-bg-main);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--atc-border);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a526e;
+  }
+}
+
+@keyframes atcRouteFlow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.atc-route-animate {
+  animation: atcRouteFlow 12s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atc-route-animate {
+    animation: none !important;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}

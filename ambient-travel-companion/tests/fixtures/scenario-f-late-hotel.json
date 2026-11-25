@@ -1,0 +1,34 @@
+{
+  "name": "Scenario F: Late Hotel",
+  "description": "Late hotel arrival triggering WARNING policy",
+  "tripId": "trip-scenario-f",
+  "legs": [
+    {
+      "id": "leg-1",
+      "flightNumber": "AA500",
+      "departureAirport": "JFK",
+      "arrivalAirport": "LAX",
+      "scheduledDeparture": 1700000000000,
+      "scheduledArrival": 1700006600000,
+      "actualArrival": 1700006645000,
+      "delayMinutes": 225,
+      "status": "DELAYED",
+      "legOrder": 0,
+      "isConnection": 0
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meet-1",
+      "title": "Business Meeting",
+      "scheduledStart": 1700010000000,
+      "scheduledEnd": 1700013600000,
+      "importance": "MEDIUM",
+      "flexibility": "SOMEWHAT_FLEXIBLE"
+    }
+  ],
+  "expectedPolicy": "WARNING",
+  "expectedAction": "HEADS_UP",
+  "expectedPArrive": 0.55,
+  "expectedPConnection": 0.70
+}

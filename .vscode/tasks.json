@@ -1,0 +1,75 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ATC: Launch Full Portal (Backend + ML + Browser)",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/ambient-travel-companion/apps/desktop/launch-atc.ps1\"",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "ATC: Verify Launcher & Health (--Verify)",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/ambient-travel-companion/apps/desktop/launch-atc.ps1\" -Verify",
+      "problemMatcher": []
+    },
+    {
+      "label": "ATC: Build Workspace & Compile ATC.exe",
+      "type": "shell",
+      "command": "npm --prefix \"${workspaceFolder}/ambient-travel-companion\" run build:exe",
+      "problemMatcher": []
+    },
+    {
+      "label": "ATC: Run Vitest Tests (Unit + Integration + API)",
+      "type": "shell",
+      "command": "npm --prefix \"${workspaceFolder}/ambient-travel-companion\" test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "ATC: Run Python ML Tests & Ruff Lint",
+      "type": "shell",
+      "command": "npm --prefix \"${workspaceFolder}/ambient-travel-companion\" run test:ml && npm --prefix \"${workspaceFolder}/ambient-travel-companion\" run lint:py",
+      "problemMatcher": []
+    },
+    {
+      "label": "ATC: Run Playwright E2E Tests",
+      "type": "shell",
+      "command": "npm --prefix \"${workspaceFolder}/ambient-travel-companion\" run test:e2e -- --reporter=list",
+      "problemMatcher": []
+    },
+    {
+      "label": "GitHub: Commit & Push All Changes Now",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/scripts/git-auto-push.ps1\" -Once",
+      "problemMatcher": []
+    },
+    {
+      "label": "GitHub: Auto-Commit & Push Watcher",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/scripts/git-auto-push.ps1\" -Watch",
+      "isBackground": true,
+      "runOptions": {
+        "runOn": "folderOpen"
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated",
+        "close": false
+      },
+      "problemMatcher": []
+    }
+  ]
+}
