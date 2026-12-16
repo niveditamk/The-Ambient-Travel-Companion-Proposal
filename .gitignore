@@ -15,6 +15,15 @@ node_modules/
 *.pyc
 *.pyo
 *.pyd
+*.exe
+*.dll
+*.lnk
+*.bin
+*.whl
+*.pkl
+*.npy
+*.npz
+*.safetensors
 *.tsbuildinfo
 *.zip
 *.db
