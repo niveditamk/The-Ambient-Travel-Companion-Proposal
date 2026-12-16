@@ -53,6 +53,7 @@
     "**/.coverage": true,
     "**/.vite": true
   },
+  "sonarlint.analysisExcludesStandalone": "**/.venv/**,**/.venv*/**,**/node_modules/**,**/dist/**,**/coverage/**,**/__pycache__/**",
   "git.autofetch": true,
   "git.enableSmartCommit": true,
   "git.confirmSync": false,

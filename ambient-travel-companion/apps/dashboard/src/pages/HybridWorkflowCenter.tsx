@@ -561,7 +561,7 @@ export function HybridWorkflowCenter() {
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
               </div>
               <div className="mt-2 text-2xl font-bold font-mono text-emerald-400">
-                {security?.unauthorizedActionPreventedCount ?? analytics?.securityPerformance.unauthorizedActionPreventedCount ?? 0}
+                {security?.unauthorizedPreventionCount ?? analytics?.securityPerformance.unauthorizedActionPreventedCount ?? 0}
               </div>
               <div className="text-[11px] text-slate-400 mt-1">Unauthorized actions prevented</div>
             </Card>
