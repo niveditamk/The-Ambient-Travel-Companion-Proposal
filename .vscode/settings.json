@@ -73,7 +73,8 @@
     "**/*.tsbuildinfo": true,
     "**/*.pkl": true,
     "**/*.npy": true,
-    "**/*.npz": true
+    "**/*.npz": true,
+    "**/*.safetensors": true
   },
   "search.exclude": {
     "**/.venv*": true,
