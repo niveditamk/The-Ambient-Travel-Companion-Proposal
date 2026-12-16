@@ -43,6 +43,16 @@
     "*.db-wal": "hexEditor.hexedit",
     "*.db-shm": "hexEditor.hexedit"
   },
+  "files.exclude": {
+    "**/.venv": true,
+    "**/.venv*": true,
+    "**/__pycache__": true,
+    "**/node_modules": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true,
+    "**/.coverage": true,
+    "**/.vite": true
+  },
   "git.autofetch": true,
   "git.enableSmartCommit": true,
   "git.confirmSync": false,
