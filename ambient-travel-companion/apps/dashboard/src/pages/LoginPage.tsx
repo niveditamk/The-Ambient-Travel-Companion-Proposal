@@ -50,7 +50,7 @@ export function LoginPage() {
     <AuthShell>
       <div className="space-y-6 rounded-lg border border-[#293B50] bg-[#192B40] p-6 sm:p-8 shadow-xl">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-md bg-sky-500/15 border border-sky-500/35 flex items-center justify-center lg:hidden">
+          <div className="h-9 w-9 rounded-md bg-sky-500/15 border border-sky-500/35 flex items-center justify-center">
             <Compass className="h-5 w-5 text-[#55A9FF]" />
           </div>
           <div>

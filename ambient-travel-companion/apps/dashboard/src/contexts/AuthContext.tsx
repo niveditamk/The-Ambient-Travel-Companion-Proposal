@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, clearAuthSession, setAuthSession, type AuthUser } from '../services/api';
+import { api, clearAuthSession, type AuthUser } from '../services/api';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -20,19 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshSession = useCallback(async (): Promise<AuthUser | null> => {
     try {
-      let launchedToken: string | null = null;
-      if (typeof window !== 'undefined' && window.location.hash.includes('atc_token=')) {
-        const hashParams = new URLSearchParams(window.location.hash.slice(1));
-        launchedToken = hashParams.get('atc_token');
-        if (launchedToken) {
-          localStorage.setItem('atc_auth_token', launchedToken);
-          window.history.replaceState(null, '', window.location.pathname + window.location.search);
-        }
-      }
       const me = await api.getMe();
-      if (launchedToken) {
-        setAuthSession(launchedToken, me);
-      }
       setUser(me);
       return me;
     } catch {

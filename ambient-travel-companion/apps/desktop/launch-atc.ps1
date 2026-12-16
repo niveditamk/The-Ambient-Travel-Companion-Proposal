@@ -169,15 +169,8 @@ try {
     Write-Output "RISK PREDICTION: $($risk.data | ConvertTo-Json -Compress)"
     Write-Output "CONNECTION PREDICTION: $($conn.data | ConvertTo-Json -Compress)"
   } else {
-    $launchUrl = "http://127.0.0.1:$apiPort"
-    try {
-      $loginRes = Invoke-RestMethod -Uri "http://127.0.0.1:$apiPort/api/auth/login" -Method POST -ContentType "application/json" -Body '{"email":"admin@acme.com","password":"atc-admin-2026"}'
-      if ($loginRes.success -and $loginRes.data.token) {
-        $launchUrl = "http://127.0.0.1:$apiPort/#atc_token=$([uri]::EscapeDataString($loginRes.data.token))"
-      }
-    } catch { }
     Write-Host "Ambient Travel Companion running at http://127.0.0.1:$apiPort (ML service on port $mlPort)" -ForegroundColor Cyan
-    Start-Process $launchUrl
+    Start-Process "http://127.0.0.1:$apiPort"
     Write-Host "Press Enter to stop all ATC services..." -ForegroundColor Yellow
     [void][Console]::ReadLine()
   }

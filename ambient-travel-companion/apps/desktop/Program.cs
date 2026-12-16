@@ -8,7 +8,6 @@ using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -193,7 +192,7 @@ namespace AmbientTravelCompanionLauncher
                     return 0;
                 }
 
-                OpenBrowserSafe(ObtainAuthenticatedLaunchUrl(_portalUrl));
+                OpenBrowserSafe(_portalUrl);
                 RunTrayControlForm(repoRoot, logDir);
                 return 0;
             }
@@ -427,32 +426,6 @@ namespace AmbientTravelCompanionLauncher
                 Thread.Sleep(400);
             }
             return false;
-        }
-
-        private static string ObtainAuthenticatedLaunchUrl(string baseUrl)
-        {
-            try
-            {
-                var payload = new StringContent(
-                    "{\"email\":\"admin@acme.com\",\"password\":\"atc-admin-2026\"}",
-                    Encoding.UTF8,
-                    "application/json");
-                HttpResponseMessage resp = Http.PostAsync(baseUrl + "/api/auth/login", payload).GetAwaiter().GetResult();
-                if (resp.IsSuccessStatusCode)
-                {
-                    string json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    Match m = Regex.Match(json, "\"token\"\\s*:\\s*\"([^\"]+)\"");
-                    if (m.Success)
-                    {
-                        return baseUrl + "/#atc_token=" + Uri.EscapeDataString(m.Groups[1].Value);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Log("Launcher session pre-auth fallback (" + baseUrl + "): " + ex.Message);
-            }
-            return baseUrl;
         }
 
         private static string TriggerQuickPrediction(string baseUrl)
