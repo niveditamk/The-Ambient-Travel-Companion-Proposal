@@ -1,1 +1,0 @@
-"""Notification composition implementations."""

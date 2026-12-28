@@ -1,1 +1,0 @@
-export { DuffelTestAdapter, DuffelCredentials, DuffelFlightOffer, DuffelBookingRequest, DuffelBookingConfirmation, DuffelError, DuffelResponse } from './src/duffel-test-adapter.js';
