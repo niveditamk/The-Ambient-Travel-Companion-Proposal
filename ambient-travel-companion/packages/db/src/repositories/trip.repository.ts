@@ -1,12 +1,15 @@
 import { eq, and, inArray } from 'drizzle-orm';
 import type { DrizzleDB } from '../connection.js';
-import { trips } from '../schema/trips.js';
-import { flightLegs } from '../schema/flight-legs.js';
-import { meetings } from '../schema/meetings.js';
-import { attendees } from '../schema/attendees.js';
-import { hotelReservations } from '../schema/hotels.js';
-import { transportation } from '../schema/transportation.js';
-import type { NewTrip, Trip } from '../schema/trips.js';
+import {
+  trips,
+  flightLegs,
+  meetings,
+  attendees,
+  hotelReservations,
+  transportation,
+  type NewTrip,
+  type Trip,
+} from '../schema.js';
 
 export type TripFilters = {
   travellerId?: string;

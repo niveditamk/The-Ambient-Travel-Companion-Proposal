@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  InventorySimulator,
   computeCfsFormula,
   computeCprFormula,
   computeNrcdFormula,
@@ -166,5 +167,77 @@ describe('Unit: Research Evaluation Metric Formulas & Edge Cases', () => {
     const zeroBase = computeNrcdFormula(100, 0);
     expect(zeroBase.netRecoveryCostDeltaUsd).toBe(100);
     expect(zeroBase.costSavingsPct).toBeNull();
+  });
+
+  it('regression: rejects CPR and CFS counts exceeding 100%, negative counts, and non-integers', () => {
+    expect(() => computeCprFormula(5, 4)).toThrow(/cannot exceed|invalid/i);
+    expect(() => computeCprFormula(-1, 4)).toThrow(/invalid/i);
+    expect(() => computeCprFormula(2.5, 4)).toThrow(/invalid/i);
+    expect(() => computeCfsFormula(11, 10)).toThrow(/cannot exceed|invalid/i);
+    expect(() => computeCfsFormula(-1, 10)).toThrow(/invalid/i);
+    expect(() => computeCfsFormula(1.2, 5)).toThrow(/invalid/i);
+  });
+
+  it('regression: rejects invalid/out-of-order PLG timestamps and ASSUMED_OFFSET claims', () => {
+    const assumed = computePlgPure({
+      tripId: 't-plg-reg',
+      systemName: 'PROPOSED_ATC',
+      scenarioType: 'TEST',
+      earlyWarningSignalAt: T0 - 50 * 60_000,
+      inventorySearchedAt: T0 - 45 * 60_000,
+      inventoryConfirmedAt: T0 - 30 * 60_000,
+      officialDisruptionAt: T0,
+      holdState: 'CONFIRMED',
+      providerConfirmationRef: 'SIM-1',
+      evidenceSource: 'ASSUMED_OFFSET',
+    });
+    expect(assumed.eligibleForPlg).toBe(false);
+    expect(assumed.ineligibleReason?.toLowerCase()).toContain('offset');
+
+    const confirmedBeforeSearch = computePlgPure({
+      tripId: 't-plg-reg-2',
+      systemName: 'PROPOSED_ATC',
+      scenarioType: 'TEST',
+      earlyWarningSignalAt: T0 - 50 * 60_000,
+      inventorySearchedAt: T0 - 20 * 60_000,
+      inventoryConfirmedAt: T0 - 30 * 60_000,
+      officialDisruptionAt: T0,
+      holdState: 'CONFIRMED',
+      providerConfirmationRef: 'SIM-2',
+      evidenceSource: 'INVENTORY_SIMULATOR',
+    });
+    expect(confirmedBeforeSearch.eligibleForPlg).toBe(false);
+    expect(confirmedBeforeSearch.ineligibleReason?.toLowerCase()).toContain('precedes');
+
+    const confirmedBeforeWarning = computePlgPure({
+      tripId: 't-plg-reg-3',
+      systemName: 'PROPOSED_ATC',
+      scenarioType: 'TEST',
+      earlyWarningSignalAt: T0 - 20 * 60_000,
+      inventorySearchedAt: T0 - 25 * 60_000,
+      inventoryConfirmedAt: T0 - 22 * 60_000,
+      officialDisruptionAt: T0,
+      holdState: 'CONFIRMED',
+      providerConfirmationRef: 'SIM-3',
+      evidenceSource: 'INVENTORY_SIMULATOR',
+    });
+    expect(confirmedBeforeWarning.eligibleForPlg).toBe(false);
+  });
+
+  it('regression: InventorySimulator distinguishes search/hold/confirm and enforces depletion & expiry', () => {
+    const sim = new InventorySimulator([
+      { id: 'slot-1', available: true, availableUnits: 1, providerRef: 'SIM-SLOT-1' },
+    ]);
+    const s = sim.search(T0 - 40 * 60_000);
+    expect(s.availableIds).toContain('slot-1');
+
+    const held = sim.hold(T0 - 38 * 60_000, 'slot-1', 10 * 60_000);
+    expect(held.ok).toBe(true);
+    expect(sim.hold(T0 - 37 * 60_000, 'slot-1', 10 * 60_000).ok).toBe(false); // depleted
+
+    // Attempting to confirm after hold expiry fails cleanly
+    const lateConfirm = sim.confirm(T0 - 20 * 60_000, held.hold!.holdId);
+    expect(lateConfirm.ok).toBe(false);
+    expect(lateConfirm.reason?.toLowerCase()).toContain('expired');
   });
 });

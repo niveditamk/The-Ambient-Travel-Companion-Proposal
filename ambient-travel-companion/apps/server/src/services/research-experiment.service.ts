@@ -710,7 +710,7 @@ export async function reproduceExperiment(db: DrizzleDB, experimentId: string, a
   });
 
   const origSummary = orig.summaryJson ? JSON.parse(orig.summaryJson) : null;
-  const repSummary = reproduced.summary;
+  const repSummary = reproduced.summary as { bySystem: Record<string, any> };
 
   const checksumsMatch =
     origSummary?.bySystem?.PROPOSED_ATC?.cpr?.mean === repSummary.bySystem.PROPOSED_ATC?.cpr?.mean &&
@@ -805,7 +805,9 @@ export async function generateResearchReport(
     `- **Inventory Snapshot Hash:** \`${exp.inventorySnapshotHash}\``,
     `- **Completed At:** ${exp.completedAt ? new Date(exp.completedAt).toISOString() : 'N/A'}`,
     ``,
-    `## Three-System Benchmark Summary`,
+    `## Three-System Benchmark Summary (Simulated Sandbox Corpus)`,
+    ``,
+    `> **Execution Environment:** \`SIMULATED_BENCHMARK\` — Uses deterministic inventory simulator & sandbox scenarios (not live carrier transactions).`,
     ``,
     `| System | CPR (%) | CFS (%) | Proactive Lead-Time Gain (PLG) | Avg Recovery Cost | NRCD ($) | Cost Savings (%) |`,
     `|---|---:|---:|---:|---:|---:|---:|`,

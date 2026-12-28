@@ -45,9 +45,11 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
     expectedPolicies: string[];
   }) {
     const t0 = performance.now();
+    const authHeaders = { authorization: `Bearer ${approverToken}` };
     const trav = await app.inject({
       method: 'POST',
       url: '/api/travellers',
+      headers: authHeaders,
       payload: { firstName: 'Scenario', lastName: cfg.label, email: `scen-${cfg.label}-${Date.now()}@acme.com` },
     });
     const travellerId = trav.json().data.id;
@@ -60,6 +62,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
     const trip = await app.inject({
       method: 'POST',
       url: '/api/trips',
+      headers: authHeaders,
       payload: {
         travellerId,
         title: `Scenario ${cfg.label}`,
@@ -72,6 +75,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
     const leg1 = await app.inject({
       method: 'POST',
       url: '/api/flight-legs',
+      headers: authHeaders,
       payload: {
         tripId,
         flightNumber: `SC${cfg.label}1`,
@@ -90,6 +94,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
       await app.inject({
         method: 'POST',
         url: '/api/flight-legs',
+        headers: authHeaders,
         payload: {
           tripId,
           flightNumber: `SC${cfg.label}2`,
@@ -108,6 +113,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
       await app.inject({
         method: 'PATCH',
         url: `/api/flight-legs/${leg1Id}/delay`,
+        headers: authHeaders,
         payload: {
           delayMinutes: cfg.delayMinutes,
           status: cfg.status ?? 'DELAYED',
@@ -119,6 +125,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
     await app.inject({
       method: 'POST',
       url: '/api/meetings',
+      headers: authHeaders,
       payload: {
         tripId,
         title: `Scenario ${cfg.label} Meeting`,
@@ -130,7 +137,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
       },
     });
 
-    const orch = await app.inject({ method: 'POST', url: `/api/orchestrate/${tripId}`, payload: {} });
+    const orch = await app.inject({ method: 'POST', url: `/api/orchestrate/${tripId}`, headers: authHeaders, payload: {} });
     expect(orch.statusCode).toBe(200);
     const orchData = orch.json().data;
     expect(cfg.expectedPolicies).toContain(orchData.policy);
@@ -138,12 +145,13 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
     const notif = await app.inject({
       method: 'POST',
       url: '/api/notifications/compose',
+      headers: authHeaders,
       payload: { tripId, channel: 'IN_APP', audience: 'traveller' },
     });
     expect(notif.statusCode).toBe(201);
 
     if (cfg.requiresApproval) {
-      const state = await app.inject({ method: 'GET', url: `/api/orchestrate/${tripId}` });
+      const state = await app.inject({ method: 'GET', url: `/api/orchestrate/${tripId}`, headers: authHeaders });
       const plan = state.json().data.recoveryPlans?.[0];
       if (plan) {
         const approve = await app.inject({
@@ -156,7 +164,7 @@ describe('Canonical Scenarios A-F Full Fastify + SQLite E2E Pipeline', () => {
       }
     }
 
-    const verifiers = await app.inject({ method: 'POST', url: `/api/verifications/run/${tripId}`, payload: {} });
+    const verifiers = await app.inject({ method: 'POST', url: `/api/verifications/run/${tripId}`, headers: authHeaders, payload: {} });
     expect(verifiers.statusCode).toBe(200);
     expect(verifiers.json().data.passedCount).toBe(14);
 

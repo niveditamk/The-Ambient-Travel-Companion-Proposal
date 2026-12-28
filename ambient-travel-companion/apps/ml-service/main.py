@@ -561,6 +561,100 @@ async def evaluate_feedback_batch(request: FeedbackBatchEvaluationRequest) -> di
     }
 
 
+class FeedbackSample(BaseModel):
+    confidence: float = Field(ge=0.0, le=1.0)
+    ratingNorm: float = Field(default=0.8, ge=0.0, le=1.0)
+    accepted: int = Field(ge=0, le=1)
+
+
+class FeedbackRetrainRequest(BaseModel):
+    version_tag: str = Field(min_length=1)
+    feedback_samples: list[FeedbackSample] = Field(min_length=1)
+    evaluation_records: list[FeedbackSample] = Field(default_factory=list)
+    seed: int = Field(default=42, ge=0, le=99999)
+
+
+@app.post("/feedback/retrain")
+async def retrain_from_validated_feedback(request: FeedbackRetrainRequest) -> dict[str, Any]:
+    import hashlib
+    import pickle
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import accuracy_score, brier_score_loss, roc_auc_score
+    from app.models.predictive_pipeline import _expected_calibration_error
+
+    # Combine validated feedback + historical evaluation samples with deterministic temporal order
+    combined = list(request.evaluation_records) + list(request.feedback_samples)
+    if len(combined) < 8:
+        # Supplement with deterministic calibration samples from predictive_pipeline synthetic corpus if tiny
+        from app.models.predictive_pipeline import generate_synthetic_flight_dataset
+
+        df = generate_synthetic_flight_dataset(n_samples=60, seed=request.seed)
+        for _, row in df.iterrows():
+            prob = float(max(0.05, min(0.95, 0.25 + 0.5 * row["weather_severity"] + 0.25 * row["airport_congestion"])))
+            combined.append(
+                FeedbackSample(
+                    confidence=prob,
+                    ratingNorm=float(1.0 - row["weather_severity"]),
+                    accepted=int(row["disrupted"]),
+                )
+            )
+
+    split_idx = max(2, int(len(combined) * 0.75))
+    train_rows = combined[:split_idx]
+    heldout_rows = combined[split_idx:]
+    if not heldout_rows:
+        heldout_rows = combined[-2:]
+        train_rows = combined[:-2]
+
+    X_train = np.array([[r.confidence, r.ratingNorm] for r in train_rows], dtype=float)
+    y_train = np.array([r.accepted for r in train_rows], dtype=int)
+    X_test = np.array([[r.confidence, r.ratingNorm] for r in heldout_rows], dtype=float)
+    y_test = np.array([r.accepted for r in heldout_rows], dtype=int)
+
+    baseline_probs = np.clip(X_test[:, 0], 0.0, 1.0)
+    baseline_brier = float(brier_score_loss(y_test, baseline_probs))
+    baseline_ece = float(_expected_calibration_error(y_test, baseline_probs))
+
+    if len(np.unique(y_train)) < 2:
+        # Ensure logistic regression receives both classes cleanly by mirroring boundary sample
+        X_train = np.vstack([X_train, [[0.1, 0.1], [0.9, 0.9]]])
+        y_train = np.append(y_train, [0, 1])
+
+    clf = LogisticRegression(random_state=request.seed, max_iter=500)
+    clf.fit(X_train, y_train)
+    cand_probs = np.clip(clf.predict_proba(X_test)[:, 1], 0.0, 1.0)
+    cand_preds = (cand_probs >= 0.5).astype(int)
+
+    brier = float(brier_score_loss(y_test, cand_probs))
+    ece = float(_expected_calibration_error(y_test, cand_probs))
+    acc = float(accuracy_score(y_test, cand_preds))
+    roc = float(roc_auc_score(y_test, cand_probs)) if len(np.unique(y_test)) > 1 else 0.5
+
+    ckpt_dir = CHECKPOINT_DIR / "calibrator"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    safe_tag = re.sub(r"[^a-zA-Z0-9._-]", "_", request.version_tag)
+    ckpt_path = ckpt_dir / f"{safe_tag}.pkl"
+    ckpt_bytes = pickle.dumps({"version": request.version_tag, "model": clf, "seed": request.seed})
+    ckpt_path.write_bytes(ckpt_bytes)
+    ckpt_sha = hashlib.sha256(ckpt_bytes).hexdigest()
+
+    return {
+        "version_tag": request.version_tag,
+        "train_samples": len(train_rows),
+        "heldout_samples": len(heldout_rows),
+        "brier_score": round(brier, 4),
+        "calibration_error": round(ece, 4),
+        "baseline_brier_score": round(baseline_brier, 4),
+        "baseline_ece": round(baseline_ece, 4),
+        "brier_improvement_pct": round(((baseline_brier - brier) / baseline_brier) * 100.0, 2) if baseline_brier > 0 else 0.0,
+        "accuracy": round(acc, 4),
+        "roc_auc": round(roc, 4),
+        "improved_over_baseline": brier < baseline_brier,
+        "checkpoint_path": str(ckpt_path),
+        "checkpoint_sha256": ckpt_sha,
+    }
+
+
 class ResearchTrialInput(BaseModel):
     system_name: Literal["SINGLE_PROMPT_LLM", "STATIC_RULE_BASED", "PROPOSED_ATC"]
     unaffected_retained: int = Field(ge=0)

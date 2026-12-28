@@ -1,5 +1,6 @@
-import { db } from '../../../db/src/connection';
-import { decisionLedger } from '../../../db/src/schema/decision-ledger';
+import crypto from 'node:crypto';
+import { db } from '@atc/db';
+import { decisionLedger } from '@atc/db/schema';
 import { eq } from 'drizzle-orm';
 export interface Decision {
   id: string;
@@ -31,28 +32,32 @@ export class DecisionLedger {
       .orderBy(decisionLedger.sequenceNumber)
       .limit(1);
 
-    const sequenceNumber = lastEntry.length > 0 ? lastEntry[0].seq + 1 : 1;
+    const sequenceNumber = lastEntry.length > 0 ? lastEntry[0]!.seq + 1 : 1;
+    const now = Date.now();
 
-    const [entry] = await db.insert(decisionLedger).values({
-      tripId,
-      sequenceNumber,
-      decisionId: decision.id,
-      timestamp: Date.now(),
-      agentInputs,
-      agentOutputs,
-      probabilityEstimates: JSON.stringify({
-        pArrive: agentOutputs.timeOutput?.pArriveByDeadline,
-        meetingWeight: agentOutputs.impactOutput?.meetingWeight,
-        pMakeNextLeg: agentOutputs.connectionOutput?.pMakeNextLeg,
-      }),
-      rationale: decision.rationale,
-      approvalStatus: 'PENDING',
-      executionStatus: 'PENDING',
-      verificationResults: JSON.stringify({}),
-      createdAt: Date.now(),
-    }).returning();
+    const [entry] = await db
+      .insert(decisionLedger)
+      .values({
+        id: `dl-${crypto.randomUUID().slice(0, 12)}`,
+        tripId,
+        sequenceNumber,
+        decisionId: decision.id,
+        timestamp: now,
+        agentInputs: typeof agentInputs === 'string' ? agentInputs : JSON.stringify(agentInputs),
+        agentOutputs: typeof agentOutputs === 'string' ? agentOutputs : JSON.stringify(agentOutputs),
+        probabilityEstimates: JSON.stringify({
+          pArrive: agentOutputs.timeOutput?.pArriveByDeadline,
+          meetingWeight: agentOutputs.impactOutput?.meetingWeight,
+          pMakeNextLeg: agentOutputs.connectionOutput?.pMakeNextLeg,
+        }),
+        rationale: decision.rationale,
+        approvalStatus: 'PENDING',
+        executionStatus: 'PENDING',
+        verificationResults: JSON.stringify({}),
+      })
+      .returning();
 
-    return entry.id;
+    return entry!.id;
   }
 
   /**
@@ -83,7 +88,16 @@ export class DecisionLedger {
       .where(eq(decisionLedger.tripId, tripId))
       .orderBy(decisionLedger.sequenceNumber);
 
-    return results;
+    return results.map((r) => ({
+      id: r.id,
+      sequenceNumber: r.sequenceNumber,
+      decisionId: r.decisionId ?? '',
+      timestamp: r.timestamp ?? 0,
+      rationale: r.rationale ?? '',
+      approvalStatus: r.approvalStatus,
+      executionStatus: r.executionStatus,
+      probabilityEstimates: r.probabilityEstimates,
+    }));
   }
 
   /**
@@ -115,16 +129,16 @@ export class DecisionLedger {
       id: result.id,
       tripId: result.tripId,
       sequenceNumber: result.sequenceNumber,
-      decisionId: result.decisionId,
-      timestamp: result.timestamp,
+      decisionId: result.decisionId ?? '',
+      timestamp: result.timestamp ?? 0,
       agentInputs: result.agentInputs,
       agentOutputs: result.agentOutputs,
       probabilityEstimates: result.probabilityEstimates,
-      rationale: result.rationale,
+      rationale: result.rationale ?? '',
       approvalStatus: result.approvalStatus,
       executionStatus: result.executionStatus,
       verificationResults: result.verificationResults,
-      createdAt: result.createdAt,
+      createdAt: result.timestamp ?? 0,
     };
   }
 
@@ -150,7 +164,7 @@ export class DecisionLedger {
     // Check that sequence numbers are continuous starting from 1
     for (let i = 0; i < entries.length; i++) {
       const expectedSeq = i + 1;
-      const actualSeq = entries[i].sequenceNumber;
+      const actualSeq = entries[i]!.sequenceNumber;
 
       if (actualSeq !== expectedSeq) {
         valid = false;
@@ -181,12 +195,11 @@ export class DecisionLedger {
   /**
    * Mark a decision as approved
    */
-  async approveDecision(entryId: string, approvedBy: string): Promise<void> {
+  async approveDecision(entryId: string, _approvedBy: string): Promise<void> {
     await db
       .update(decisionLedger)
-      .set({ 
+      .set({
         approvalStatus: 'APPROVED',
-        ...(approvedBy ? { ...(await this.getDecisionEntry(entryId)) } : {}),
       })
       .where(eq(decisionLedger.id, entryId));
   }
@@ -194,10 +207,10 @@ export class DecisionLedger {
   /**
    * Mark a decision as rejected
    */
-  async rejectDecision(entryId: string, rejectedBy: string): Promise<void> {
+  async rejectDecision(entryId: string, _rejectedBy: string): Promise<void> {
     await db
       .update(decisionLedger)
-      .set({ 
+      .set({
         approvalStatus: 'REJECTED',
       })
       .where(eq(decisionLedger.id, entryId));

@@ -1,0 +1,22 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --atc-ivory: #fff9f1;
+    --atc-white: #ffffff;
+    --atc-marigold: #ffbc12;
+    --atc-peach: #ffe5d5;
+    --atc-lavender: #f4e8fc;
+    --atc-orchid: #762197;
+    --atc-graphite: #302b36;
+  }
+
+  body {
+    background-color: var(--atc-ivory);
+    color: var(--atc-graphite);
+    @apply min-h-screen font-sans antialiased selection:bg-[#F4E8FC] selection:text-[#302B36];
+  }
+}

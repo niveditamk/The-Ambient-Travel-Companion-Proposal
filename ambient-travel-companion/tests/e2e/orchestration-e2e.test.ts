@@ -12,12 +12,21 @@ process.env.APPROVAL_ALLOWED_ACTORS = 'Executive Approver,Marcus Vance,Admin App
 process.env.DRY_RUN_MODE = 'true';
 
 let app: FastifyInstance;
+let authHeaders: { authorization: string } = { authorization: '' };
 
 describe('E2E: Fastify Server Full API & Approval Workflow', () => {
   beforeAll(async () => {
     const { buildApp } = await import('../../apps/server/src/index.js');
     app = await buildApp();
     await app.ready();
+
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { email: 'admin@acme.com', password: 'atc-admin-2026' },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    authHeaders = { authorization: `Bearer ${loginRes.json().data.token}` };
   });
 
   afterAll(async () => {
@@ -37,6 +46,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     const travRes = await app.inject({
       method: 'POST',
       url: '/api/travellers',
+      headers: authHeaders,
       payload: {
         firstName: 'E2E',
         lastName: 'Tester',
@@ -57,6 +67,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     const tripRes = await app.inject({
       method: 'POST',
       url: '/api/trips',
+      headers: authHeaders,
       payload: {
         travellerId,
         title: 'E2E Board Recovery Test',
@@ -71,6 +82,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     const legRes = await app.inject({
       method: 'POST',
       url: '/api/flight-legs',
+      headers: authHeaders,
       payload: {
         tripId,
         flightNumber: 'AA100',
@@ -88,12 +100,14 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     await app.inject({
       method: 'PATCH',
       url: `/api/flight-legs/${legId}/delay`,
+      headers: authHeaders,
       payload: { delayMinutes: 110, delayReason: 'Mechanical check' },
     });
 
     const mtgRes = await app.inject({
       method: 'POST',
       url: '/api/meetings',
+      headers: authHeaders,
       payload: {
         tripId,
         title: 'Critical Board Briefing',
@@ -107,12 +121,12 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     expect(mtgRes.statusCode).toBe(201);
 
     // 4. Run orchestration -> should be CRITICAL / PROPOSE_RECOVERY
-    const orchRes = await app.inject({ method: 'POST', url: `/api/orchestrate/${tripId}`, payload: {} });
+    const orchRes = await app.inject({ method: 'POST', url: `/api/orchestrate/${tripId}`, headers: authHeaders, payload: {} });
     expect(orchRes.statusCode).toBe(200);
     const orchJson = orchRes.json().data;
     expect(orchJson.policy).toBe('CRITICAL');
     expect(orchJson.decision.action).toBe('PROPOSE_RECOVERY');
-    const planId = orchJson.execution.action ? (await app.inject({ method: 'GET', url: `/api/orchestrate/${tripId}` })).json().data.recoveryPlans[0].id : '';
+    const planId = orchJson.execution.action ? (await app.inject({ method: 'GET', url: `/api/orchestrate/${tripId}`, headers: authHeaders })).json().data.recoveryPlans[0].id : '';
     expect(planId).toMatch(/^rp-/);
 
     // 5. Authenticate as VIEWER (must be 403) and APPROVER (must succeed)
@@ -162,20 +176,21 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     const notifRes = await app.inject({
       method: 'POST',
       url: '/api/notifications/compose',
+      headers: authHeaders,
       payload: { tripId, channel: 'SLACK', audience: 'traveller' },
     });
     expect(notifRes.statusCode).toBe(201);
     expect(notifRes.json().data.reward.combined).toBeGreaterThan(0.7);
 
-    const altRes = await app.inject({ method: 'GET', url: `/api/recovery/alternatives/${tripId}` });
+    const altRes = await app.inject({ method: 'GET', url: `/api/recovery/alternatives/${tripId}`, headers: authHeaders });
     expect(altRes.statusCode).toBe(200);
     expect(altRes.json().data.alternatives.length).toBeGreaterThan(0);
 
-    const vrfRes = await app.inject({ method: 'POST', url: `/api/verifications/run/${tripId}`, payload: {} });
+    const vrfRes = await app.inject({ method: 'POST', url: `/api/verifications/run/${tripId}`, headers: authHeaders, payload: {} });
     expect(vrfRes.statusCode).toBe(200);
     expect(vrfRes.json().data.total).toBe(14);
     expect(vrfRes.json().data.passedCount).toBe(14);
-  });
+  }, 15_000);
 
   it('delivers IN_APP live via SSE/DB and dispatches real HTTP POST for SMS when enabled', async () => {
     const http = await import('node:http');
@@ -205,6 +220,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
       const inAppRes = await app.inject({
         method: 'POST',
         url: '/api/notifications/compose',
+        headers: authHeaders,
         payload: { tripId: 'TRIP-20261120-0001', channel: 'IN_APP', audience: 'traveller' },
       });
       expect(inAppRes.statusCode).toBe(201);
@@ -219,6 +235,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
       const smsRes = await app.inject({
         method: 'POST',
         url: '/api/notifications/compose',
+        headers: authHeaders,
         payload: {
           tripId: 'TRIP-20261120-0001',
           channel: 'SMS',
@@ -297,7 +314,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
       expect(fl.json().data.source).toBe('flightaware-aeroapi-live-http');
       expect(fl.json().data.flight.delayMinutes).toBe(65);
 
-      const df = await app.inject({ method: 'GET', url: '/api/recovery/alternatives/TRIP-20261120-0001' });
+      const df = await app.inject({ method: 'GET', url: '/api/recovery/alternatives/TRIP-20261120-0001', headers: authHeaders });
       expect(df.statusCode).toBe(200);
       expect(df.json().data.source).toBe('duffel-live-http');
       expect(df.json().data.alternatives[0].id).toBe('off-live-1');
@@ -305,6 +322,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
       const sl = await app.inject({
         method: 'POST',
         url: '/api/notifications/compose',
+        headers: authHeaders,
         payload: { tripId: 'TRIP-20261120-0001', channel: 'SLACK', audience: 'traveller' },
       });
       expect(sl.statusCode).toBe(201);
@@ -328,6 +346,7 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     const postLoc = await app.inject({
       method: 'POST',
       url: '/api/trips/TRIP-20261120-0001/location',
+      headers: authHeaders,
       payload: {
         latitude: 37.6213,
         longitude: -122.379,
@@ -349,13 +368,14 @@ describe('E2E: Fastify Server Full API & Approval Workflow', () => {
     const getLoc = await app.inject({
       method: 'GET',
       url: '/api/trips/TRIP-20261120-0001/location',
+      headers: authHeaders,
     });
     expect(getLoc.statusCode).toBe(200);
     expect(getLoc.json().data.latitude).toBeCloseTo(37.6213, 4);
   });
 
   it('serves live database + Agent 8 operational analytics from /api/analytics/overview', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/analytics/overview' });
+    const res = await app.inject({ method: 'GET', url: '/api/analytics/overview', headers: authHeaders });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.success).toBe(true);

@@ -1,24 +1,79 @@
-param([switch]$Verify, [switch]$Predict)
+param(
+  [switch]$Verify,
+  [switch]$Predict,
+  [ValidateSet("customer", "admin")]
+  [string]$Mode = "admin"
+)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $serverDir = Join-Path $root "apps\server"
 $serverEntry = Join-Path $serverDir "dist\index.js"
-$dashboardDist = Join-Path $root "apps\dashboard\dist"
-$dbFile = Join-Path $serverDir "data\atc.db"
-$logDir = Join-Path $serverDir "data"
+$portalFolder = if ($Mode -eq "customer") { "customer-portal" } else { "admin-portal" }
+$dashboardDist = Join-Path $root "apps\$portalFolder\dist"
+$preferredAppData = if ($env:ATC_APPDATA_DIR) { $env:ATC_APPDATA_DIR } else { Join-Path $env:LocalAppData "AmbientTravelCompanion" }
+$appDataRoot = $preferredAppData
+try {
+  if (-not (Test-Path $appDataRoot)) {
+    New-Item -ItemType Directory -Path $appDataRoot -Force -ErrorAction Stop | Out-Null
+  }
+  $probeFile = Join-Path $appDataRoot ".write-probe"
+  [System.IO.File]::WriteAllText($probeFile, "ok")
+  Remove-Item $probeFile -Force -ErrorAction SilentlyContinue
+} catch {
+  $appDataRoot = Join-Path $root "data\app-runtime"
+}
+$dataDir = Join-Path $appDataRoot "data"
+$logDir = Join-Path $appDataRoot "logs"
+$dbFile = if ($env:DATABASE_URL) { $env:DATABASE_URL } else { Join-Path $dataDir "atc.db" }
+$secretsFile = Join-Path $appDataRoot "runtime-secrets.env"
 $mlDir = Join-Path $root "apps\ml-service"
 $mlPython = Join-Path $mlDir ".venv\Scripts\python.exe"
 
 if (-not (Test-Path $serverEntry)) {
   throw "Server build missing ($serverEntry). Run 'npm run build' first."
 }
-if (-not (Test-Path $logDir)) {
-  New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+if (-not (Test-Path (Join-Path $dashboardDist "index.html"))) {
+  throw "Dashboard build missing ($dashboardDist\index.html). Run 'npm run build' first."
+}
+foreach ($d in @($appDataRoot, $dataDir, $logDir)) {
+  if (-not (Test-Path $d)) {
+    New-Item -ItemType Directory -Path $d -Force | Out-Null
+  }
+}
+
+# Generate or load persistent CSPRNG production secrets in AppData
+$secretKeys = @("JWT_SECRET", "ATC_DATA_ENCRYPTION_KEY", "AUDIT_SIGNING_SECRET", "WEBHOOK_SIGNING_SECRET")
+$secrets = @{}
+if (Test-Path $secretsFile) {
+  foreach ($line in Get-Content $secretsFile -ErrorAction SilentlyContinue) {
+    $idx = $line.IndexOf("=")
+    if ($idx -gt 0) {
+      $k = $line.Substring(0, $idx).Trim()
+      $v = $line.Substring($idx + 1).Trim()
+      if ($v) { $secrets[$k] = $v }
+    }
+  }
+}
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$dirtySecrets = $false
+foreach ($k in $secretKeys) {
+  $fromEnv = [Environment]::GetEnvironmentVariable($k)
+  if ($fromEnv -and $fromEnv.Length -ge 24) {
+    $secrets[$k] = $fromEnv
+  } elseif (-not $secrets.ContainsKey($k) -or $secrets[$k].Length -lt 24) {
+    $bytes = New-Object byte[] 32
+    $rng.GetBytes($bytes)
+    $secrets[$k] = [Convert]::ToBase64String($bytes)
+    $dirtySecrets = $true
+  }
+}
+$rng.Dispose()
+if ($dirtySecrets) {
+  ($secrets.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) | Set-Content -Path $secretsFile -Encoding UTF8
 }
 
 function Test-PortFree([int]$port) {
-  # 1. Check if anything already accepts TCP connections on 127.0.0.1 or ::1
   foreach ($hostAddr in @("127.0.0.1", "::1")) {
     $client = $null
     try {
@@ -31,8 +86,6 @@ function Test-PortFree([int]$port) {
       if ($client) { try { $client.Close() } catch { } }
     }
   }
-
-  # 2. Verify exclusive bind succeeds on IPv4 loopback
   $l4 = $null
   try {
     $l4 = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
@@ -79,22 +132,28 @@ try {
 
     $env:PORT = "$candidate"
     $env:HOST = "127.0.0.1"
+    $env:NODE_ENV = "production"
+    $env:PORTAL_DIST_DIR = $dashboardDist
     $env:DASHBOARD_DIST_DIR = $dashboardDist
+    $env:ATC_PORTAL_MODE = $Mode
     $env:DATABASE_URL = $dbFile
     $env:ML_SERVICE_URL = "http://127.0.0.1:$mlPort"
+    foreach ($kv in $secrets.GetEnumerator()) {
+      [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value, "Process")
+    }
 
     $srvOutLog = Join-Path $logDir "launcher-server.out.log"
     $srvErrLog = Join-Path $logDir "launcher-server.err.log"
 
     $srvProc = Start-Process -FilePath "node" `
       -ArgumentList "`"$serverEntry`"" `
-      -WorkingDirectory $serverDir `
+      -WorkingDirectory $root `
       -RedirectStandardOutput $srvOutLog `
       -RedirectStandardError $srvErrLog `
       -PassThru -WindowStyle Hidden
 
     $healthy = $false
-    for ($i = 0; $i -lt 25; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
       if ($srvProc.HasExited) { break }
       try {
         $h = $wc.DownloadString("http://127.0.0.1:$candidate/api/health")
@@ -125,12 +184,13 @@ try {
     throw "ATC Server failed to start on candidate ports. Last error log: $lastErrDetail"
   }
 
-  # Verify React frontend HTML root is actually served before opening browser
+  $entryPath = if ($Mode -eq "customer") { "/" } else { "/login" }
   $uiReady = $false
   for ($u = 0; $u -lt 15; $u++) {
     try {
-      $htmlCheck = $wc.DownloadString("http://127.0.0.1:$apiPort/")
-      if ($htmlCheck -match 'id="root"') {
+      $htmlCheck = $wc.DownloadString("http://127.0.0.1:$apiPort$entryPath")
+      $setupCheck = $wc.DownloadString("http://127.0.0.1:$apiPort/api/auth/setup-status")
+      if ($htmlCheck -match 'id="root"' -and $setupCheck -match '"needsInitialAdmin"') {
         $uiReady = $true
         break
       }
@@ -138,14 +198,15 @@ try {
     Start-Sleep -Milliseconds 300
   }
   if (-not $uiReady) {
-    throw "ATC Server answered /api/health on port $apiPort, but dashboard HTML (id=root) did not load."
+    throw "ATC Server answered /api/health on port $apiPort, but $entryPath HTML or /api/auth/setup-status failed."
   }
 
   if ($Verify) {
-    $html = $wc.DownloadString("http://127.0.0.1:$apiPort/")
-    Write-Output "LAUNCHER VERIFY OK: apiPort=$apiPort htmlLen=$($html.Length) hasRoot=$($html.Contains('id="root"'))"
+    $html = $wc.DownloadString("http://127.0.0.1:$apiPort$entryPath")
+    $setup = $wc.DownloadString("http://127.0.0.1:$apiPort/api/auth/setup-status")
+    Write-Output "LAUNCHER VERIFY OK ($Mode): apiPort=$apiPort htmlLen=$($html.Length) hasRoot=$($html.Contains('id="root"')) setup=$setup db=$dbFile"
     if ($mlProc -and -not $mlProc.HasExited) {
-      for ($j = 0; $j -lt 15; $j++) {
+      for ($j = 0; $j -lt 20; $j++) {
         try {
           $mlh = $wc.DownloadString("http://127.0.0.1:$mlPort/health")
           Write-Output "ML SERVICE VERIFY OK: port=$mlPort body=$mlh"
@@ -153,7 +214,8 @@ try {
         } catch { Start-Sleep -Milliseconds 300 }
       }
     }
-  } elseif ($Predict) {
+  }
+  if ($Predict) {
     if ($mlProc -and -not $mlProc.HasExited) {
       for ($j = 0; $j -lt 20; $j++) {
         try {
@@ -168,9 +230,10 @@ try {
     Write-Output "ARRIVAL PREDICTION: $($arr.data | ConvertTo-Json -Compress)"
     Write-Output "RISK PREDICTION: $($risk.data | ConvertTo-Json -Compress)"
     Write-Output "CONNECTION PREDICTION: $($conn.data | ConvertTo-Json -Compress)"
-  } else {
-    Write-Host "Ambient Travel Companion running at http://127.0.0.1:$apiPort (ML service on port $mlPort)" -ForegroundColor Cyan
-    Start-Process "http://127.0.0.1:$apiPort"
+  }
+  if (-not $Verify -and -not $Predict) {
+    Write-Host "Ambient Travel Companion running at http://127.0.0.1:$apiPort/login (ML service on port $mlPort)" -ForegroundColor Cyan
+    Start-Process "http://127.0.0.1:$apiPort/login"
     Write-Host "Press Enter to stop all ATC services..." -ForegroundColor Yellow
     [void][Console]::ReadLine()
   }

@@ -15,6 +15,7 @@ import {
 } from '../db/schema.js';
 import { estimateRoute, getTrafficConditions } from '../services/traffic-mock.service.js';
 import { fetchLiveDuffelOffers, fetchLiveRouteEstimate } from '../services/live-providers.service.js';
+import { assertTripOwnership, authenticateRequest, isCustomerRole } from '../middleware/auth.js';
 
 const calendarNegotiateSchema = z.object({
   tripId: z.string().min(1),
@@ -39,8 +40,14 @@ const rideHailSchema = z.object({
 });
 
 export async function recoveryRoutes(app: FastifyInstance) {
-  app.get('/plans', async (request) => {
+  app.get('/plans', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const query = request.query as { tripId?: string };
+    if (query.tripId && !(await assertTripOwnership(app.db, user, query.tripId, reply, false))) return;
+    if (!query.tripId && isCustomerRole(user.role)) {
+      return reply.code(400).send({ success: false, error: 'tripId query parameter required for customer role.' });
+    }
     const plans = query.tripId
       ? await app.db.select().from(recoveryPlans).where(eq(recoveryPlans.tripId, query.tripId)).orderBy(desc(recoveryPlans.createdAt))
       : await app.db.select().from(recoveryPlans).orderBy(desc(recoveryPlans.createdAt));
@@ -48,7 +55,10 @@ export async function recoveryRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { tripId: string } }>('/alternatives/:tripId', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { tripId } = request.params;
+    if (!(await assertTripOwnership(app.db, user, tripId, reply, false))) return;
     const trip = await app.db.query.trips.findFirst({
       where: eq(trips.id, tripId),
       with: { flightLegs: true, meetings: true },
@@ -81,6 +91,8 @@ export async function recoveryRoutes(app: FastifyInstance) {
   });
 
   app.post('/calendar-negotiate', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR']);
+    if (!user) return;
     const data = calendarNegotiateSchema.parse(request.body);
     const [meeting] = await app.db.select().from(meetings).where(eq(meetings.id, data.meetingId)).limit(1);
     if (!meeting || meeting.tripId !== data.tripId) {
@@ -138,6 +150,8 @@ export async function recoveryRoutes(app: FastifyInstance) {
   });
 
   app.post('/hotel-modify', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR']);
+    if (!user) return;
     const data = hotelModifySchema.parse(request.body);
     const [hotel] = await app.db
       .select()
@@ -179,6 +193,8 @@ export async function recoveryRoutes(app: FastifyInstance) {
   });
 
   app.post('/ride-hail', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR']);
+    if (!user) return;
     const data = rideHailSchema.parse(request.body);
     const routeInfo = await fetchLiveRouteEstimate(
       { lat: 40.6413, lon: -73.7781, name: data.pickupLocation },
@@ -218,8 +234,11 @@ export async function recoveryRoutes(app: FastifyInstance) {
     });
   });
 
-  app.get<{ Params: { tripId: string } }>('/actions/:tripId', async (request) => {
+  app.get<{ Params: { tripId: string } }>('/actions/:tripId', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { tripId } = request.params;
+    if (!(await assertTripOwnership(app.db, user, tripId, reply, false))) return;
     const plans = await app.db.select().from(recoveryPlans).where(eq(recoveryPlans.tripId, tripId));
     const actions: unknown[] = [];
     for (const plan of plans) {

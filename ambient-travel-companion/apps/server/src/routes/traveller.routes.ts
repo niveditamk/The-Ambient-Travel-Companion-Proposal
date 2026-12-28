@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import { travellers, emergencyContacts } from '../db/schema.js';
 import { nanoid } from 'nanoid';
+import { authenticateRequest, isCustomerRole } from '../middleware/auth.js';
 
 const travellerSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
@@ -28,13 +29,22 @@ const emergencyContactSchema = z.object({
 export async function travellerRoutes(app: FastifyInstance) {
   // POST /travellers - Register a new traveller
   app.post('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR', 'CUSTOMER', 'TRAVELLER']);
+    if (!user) return;
     const data = travellerSchema.parse(request.body);
+    if (isCustomerRole(user.role) && data.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      return reply.code(403).send({
+        success: false,
+        error: 'Customers may only create a profile for their own email address.',
+      });
+    }
     const id = `trav-${nanoid(12)}`;
 
     const [result] = await app.db
       .insert(travellers)
       .values({
         id,
+        userId: isCustomerRole(user.role) ? user.sub : null,
         firstName: data.firstName,
         lastName: data.lastName,
         email: data.email,
@@ -51,19 +61,29 @@ export async function travellerRoutes(app: FastifyInstance) {
     });
   });
 
-  // GET /travellers - List all travellers
-  app.get('/', async (_request, _reply) => {
-    const result = await app.db.select().from(travellers);
+  // GET /travellers - List travellers (scoped to own record for TRAVELLER)
+  app.get('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
+    const result =
+      isCustomerRole(user.role)
+        ? await app.db.select().from(travellers).where(eq(travellers.email, user.email.toLowerCase()))
+        : await app.db.select().from(travellers);
     return { success: true, data: result };
   });
 
   // GET /travellers/:id - Get traveller by ID
   app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
     const result = await app.db.select().from(travellers).where(eq(travellers.id, id));
 
     if (result.length === 0) {
       return reply.code(404).send({ success: false, error: 'Traveller not found' });
+    }
+    if (isCustomerRole(user.role) && result[0]!.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      return reply.code(403).send({ success: false, error: 'Ownership check failed for traveller profile.' });
     }
 
     return { success: true, data: result[0] };
@@ -71,11 +91,16 @@ export async function travellerRoutes(app: FastifyInstance) {
 
   // GET /travellers/:id/contacts - Get traveller with emergency contacts
   app.get<{ Params: { id: string } }>('/:id/contacts', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
     const traveller = await app.db.select().from(travellers).where(eq(travellers.id, id));
 
     if (traveller.length === 0) {
       return reply.code(404).send({ success: false, error: 'Traveller not found' });
+    }
+    if (isCustomerRole(user.role) && traveller[0]!.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      return reply.code(403).send({ success: false, error: 'Ownership check failed for emergency contacts.' });
     }
 
     const contacts = await app.db
@@ -91,12 +116,17 @@ export async function travellerRoutes(app: FastifyInstance) {
 
   // POST /travellers/:id/contacts - Add emergency contact
   app.post<{ Params: { id: string } }>('/:id/contacts', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR', 'CUSTOMER', 'TRAVELLER']);
+    if (!user) return;
     const { id } = request.params;
     const data = emergencyContactSchema.parse(request.body);
 
     const traveller = await app.db.select().from(travellers).where(eq(travellers.id, id));
     if (traveller.length === 0) {
       return reply.code(404).send({ success: false, error: 'Traveller not found' });
+    }
+    if (isCustomerRole(user.role) && traveller[0]!.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+      return reply.code(403).send({ success: false, error: 'Ownership check failed for emergency contact update.' });
     }
 
     const [result] = await app.db

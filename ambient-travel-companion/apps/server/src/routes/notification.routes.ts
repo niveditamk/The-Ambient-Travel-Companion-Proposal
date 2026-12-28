@@ -5,6 +5,7 @@ import { nanoid } from 'nanoid';
 import { notifications, trips } from '../db/schema.js';
 import { broadcastEvent } from '../sse/flight-events.js';
 import { dispatchChannelHttp, getLiveProviderStatus } from '../services/live-providers.service.js';
+import { assertTripOwnership, authenticateRequest, isCustomerRole } from '../middleware/auth.js';
 
 const composeSchema = z.object({
   tripId: z.string().min(1),
@@ -53,8 +54,14 @@ function computeReward(text: string, delayMinutes: number, arrivalIso: string, r
 }
 
 export async function notificationRoutes(app: FastifyInstance) {
-  app.get('/', async (request) => {
+  app.get('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const query = request.query as { tripId?: string; channel?: string };
+    if (query.tripId && !(await assertTripOwnership(app.db, user, query.tripId, reply, false))) return;
+    if (!query.tripId && isCustomerRole(user.role)) {
+      return reply.code(400).send({ success: false, error: 'tripId query parameter required for customer role.' });
+    }
     let rows = query.tripId
       ? await app.db
           .select()
@@ -68,13 +75,20 @@ export async function notificationRoutes(app: FastifyInstance) {
     return { success: true, data: rows };
   });
 
-  app.get('/providers', async () => ({
-    success: true,
-    data: getLiveProviderStatus(),
-  }));
+  app.get('/providers', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
+    return {
+      success: true,
+      data: getLiveProviderStatus(),
+    };
+  });
 
   app.post('/compose', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const data = composeSchema.parse(request.body);
+    if (!(await assertTripOwnership(app.db, user, data.tripId, reply, true))) return;
     const trip = await app.db.query.trips.findFirst({
       where: eq(trips.id, data.tripId),
       with: { traveller: true, flightLegs: true, meetings: true },
@@ -202,7 +216,10 @@ export async function notificationRoutes(app: FastifyInstance) {
   });
 
   app.post('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const data = createNotificationSchema.parse(request.body);
+    if (!(await assertTripOwnership(app.db, user, data.tripId, reply, true))) return;
     const wordCount = data.body.trim().split(/\s+/).filter(Boolean).length;
     if (wordCount > 150) {
       return reply.code(422).send({
@@ -263,7 +280,12 @@ export async function notificationRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string } }>('/:id/respond', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
+    const [existing] = await app.db.select().from(notifications).where(eq(notifications.id, id)).limit(1);
+    if (!existing) return reply.code(404).send({ success: false, error: 'Notification not found' });
+    if (!(await assertTripOwnership(app.db, user, existing.tripId, reply, true))) return;
     const { response } = respondSchema.parse(request.body);
     const [updated] = await app.db
       .update(notifications)

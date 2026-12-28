@@ -1,288 +1,186 @@
 /**
  * Root Agent - Google ADK 2.5.0 Orchestrator
- * 
- * Registers the four existing agents (Time, Risk, Impact, Connection)
- * as ADK tools and provides parallel execution with dependency ordering.
- * 
- * The root agent orchestrates the full decision pipeline:
- * 1. Time Agent (independent - no dependencies)
- * 2. Risk Agent (independent - no dependencies)
- * 3. Impact Agent (independent - no dependencies)
- * 4. Connection Agent (depends on Time Agent output for arrival distribution)
- * 
- * All agents execute in parallel where possible, with Connection
- * waiting for Time Agent output.
- * 
- * Note: ADK 2.5.0 imports use the 'agent-engine' subpath per the package.json
- * "exports" field configuration. The InMemoryMemory class is available
- * through the memory module.
+ *
+ * Executes Time, Risk, Impact, and Connection specialist agents as genuine
+ * `@google/adk` BaseAgent nodes inside a ParallelAgent + SequentialAgent
+ * pipeline driven by `InMemoryRunner`.
+ *
+ * Pipeline topology:
+ *   SequentialAgent (ambient_travel_companion_root)
+ *     ├── ParallelAgent (parallel_triage_agents)
+ *     │     ├── TimeAdkAgent
+ *     │     ├── RiskAdkAgent
+ *     │     └── ImpactAdkAgent
+ *     └── ConnectionAdkAgent (consumes TimeAdkAgent state output)
  */
 
+import {
+  BaseAgent,
+  FunctionTool,
+  InMemoryRunner,
+  ParallelAgent,
+  SequentialAgent,
+  createEvent,
+  type Event,
+  type InvocationContext,
+} from '@google/adk';
+import { z } from 'zod';
 import { TimeAgent } from '../agents/time-agent.js';
 import { RiskAgent } from '../agents/risk-agent.js';
 import { ImpactAgent } from '../agents/impact-agent.js';
 import { ConnectionAgent } from '../agents/connection-agent.js';
-import type { ValidatedTimeAgentInput, ValidatedTimeAgentOutput, ValidatedRiskAgentInput, ValidatedRiskAgentOutput, ValidatedImpactAgentInput, ValidatedImpactAgentOutput, ValidatedConnectionAgentInput, ValidatedConnectionAgentOutput } from '../agents/schemas.js';
-import { z } from 'zod';
+import {
+  ConnectionAgentInputSchema,
+  ImpactAgentInputSchema,
+  RiskAgentInputSchema,
+  TimeAgentInputSchema,
+  type ValidatedConnectionAgentInput,
+  type ValidatedConnectionAgentOutput,
+  type ValidatedImpactAgentInput,
+  type ValidatedImpactAgentOutput,
+  type ValidatedRiskAgentInput,
+  type ValidatedRiskAgentOutput,
+  type ValidatedTimeAgentInput,
+  type ValidatedTimeAgentOutput,
+} from '../agents/schemas.js';
 
 // ============================================================
-// ADK Tool Wrappers - Preserve existing agent implementations
+// ADK FunctionTool Definitions
 // ============================================================
 
-/**
- * Time Agent ADK Tool - Independent, no upstream dependencies
- */
-export const timeAgentTool = {
+export const timeAgentTool = new FunctionTool({
   name: 'time_agent',
-  description: 'Predicts arrival time distribution using log-normal distribution. Computes P(arrive on time), P10, P50, P90 estimates.',
-  parameters: z.object({
-    estimatedArrival: z.string().datetime(),
-    remainingFlightMinutes: z.number().nonnegative(),
-    terminalClearanceMinutes: z.number().nonnegative(),
-    rideWaitMinutes: z.number().nonnegative(),
-    trafficMinutes: z.number().nonnegative(),
-    meetingDeadline: z.string().datetime(),
-    isDomestic: z.boolean(),
-  }),
-};
+  description:
+    'Predicts arrival time distribution using log-normal distribution. Computes P(arrive on time), P10, P50, P90 estimates.',
+  parameters: TimeAgentInputSchema as any,
+  execute: async (input) => TimeAgent.run(input),
+});
 
-// Tool function executes the existing TimeAgent.run() method
-async function timeAgentToolFn(input: z.infer<typeof timeAgentTool.parameters>) {
-  return TimeAgent.run(input as ValidatedTimeAgentInput);
-}
-
-/** Risk Agent ADK Tool - Independent, no upstream dependencies */
-export const riskAgentTool = {
+export const riskAgentTool = new FunctionTool({
   name: 'risk_agent',
-  description: 'Computes risk multiplier based on weather conditions, delay trend, airport congestion, and current delay. Range [1.0, 2.0].',
-  parameters: z.object({
-    weatherConditions: z.string(),
-    delayTrend: z.string(),
-    airportCongestion: z.string(),
-    currentDelayMinutes: z.number().nonnegative(),
-  }),
-};
+  description:
+    'Computes risk multiplier based on weather conditions, delay trend, airport congestion, and current delay. Range [1.0, 2.0].',
+  parameters: RiskAgentInputSchema as any,
+  execute: async (input) => RiskAgent.run(input),
+});
 
-async function riskAgentToolFn(input: z.infer<typeof riskAgentTool.parameters>) {
-  return RiskAgent.run(input as ValidatedRiskAgentInput);
-}
-
-/** Impact Agent ADK Tool - Independent, no upstream dependencies */
-export const impactAgentTool = {
+export const impactAgentTool = new FunctionTool({
   name: 'impact_agent',
-  description: 'Computes meeting impact score based on importance, attendees, and flexibility. Score range [0, 1].',
-  parameters: z.object({
-    meetingImportance: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']),
-    meetingFlexibility: z.enum(['RIGID', 'SOMEWHAT_FLEXIBLE', 'FLEXIBLE']),
-    attendeeList: z.array(z.object({
-      name: z.string().min(1),
-      email: z.string().email(),
-      importance: z.number().min(0).max(1),
-      isExecutive: z.boolean(),
-    })),
-    meetingLeadTimeMinutes: z.number().nonnegative(),
-  }),
-};
+  description:
+    'Computes meeting impact score based on importance, attendees, and flexibility. Score range [0, 1].',
+  parameters: ImpactAgentInputSchema as any,
+  execute: async (input) => ImpactAgent.run(input),
+});
 
-async function impactAgentToolFn(input: z.infer<typeof impactAgentTool.parameters>) {
-  return ImpactAgent.run(input as ValidatedImpactAgentInput);
-}
-
-/** Connection Agent ADK Tool - Depends on Time Agent output for arrival distribution */
-export const connectionAgentTool = {
+export const connectionAgentTool = new FunctionTool({
   name: 'connection_agent',
-  description: 'Computes connection feasibility probability P(make next leg) given arrival distribution, connection time, and transfer details. Range [0, 1].',
-  parameters: z.object({
-    arrivalDistribution: z.object({
-      medianMinutes: z.number(),
-      p10Minutes: z.number(),
-      p90Minutes: z.number(),
-    }),
-    airportMinConnectionTime: z.number().nonnegative(),
-    terminalTransferMinutes: z.number().nonnegative(),
-    boardingCutoffMinutes: z.number().nonnegative(),
-    nextDepartureTime: z.string().datetime(),
-    requiresImmigration: z.boolean(),
-  }),
-};
+  description:
+    'Computes connection feasibility probability P(make next leg) given arrival distribution, connection time, and transfer details. Range [0, 1].',
+  parameters: ConnectionAgentInputSchema as any,
+  execute: async (input) => ConnectionAgent.run(input),
+});
 
-async function connectionAgentToolFn(
-  input: z.infer<typeof connectionAgentTool.parameters>,
-  timeOutput?: ValidatedTimeAgentOutput
-) {
-  // Build arrivalDistribution from Time Agent output if available
-  const arrivalDistribution = timeOutput
-    ? {
-        medianMinutes: Math.round((new Date(timeOutput.medianArrival).getTime() - Date.now()) / 60000),
-        p10Minutes: Math.round((new Date(timeOutput.p10Arrival).getTime() - Date.now()) / 60000),
-        p90Minutes: Math.round((new Date(timeOutput.p90Arrival).getTime() - Date.now()) / 60000),
-      }
-    : input.arrivalDistribution;
+// ============================================================
+// ADK Pipeline Types & State Keys
+// ============================================================
 
-  return ConnectionAgent.run({ ...input, arrivalDistribution } as ValidatedConnectionAgentInput);
+export interface AdkAgentTelemetry {
+  agentId: 'time' | 'risk' | 'impact' | 'connection';
+  agentName: string;
+  status: 'COMPLETED' | 'FAILED' | 'SKIPPED';
+  durationMs: number;
+  error?: string;
+  timestamp: string;
+}
+
+export interface AdkPipelineInput {
+  tripId: string;
+  // Time Agent inputs
+  estimatedArrival: string;
+  remainingFlightMinutes: number;
+  terminalClearanceMinutes: number;
+  rideWaitMinutes: number;
+  trafficMinutes: number;
+  meetingDeadline: string;
+  isDomestic: boolean;
+  // Risk Agent inputs
+  weatherConditions: string;
+  delayTrend: string;
+  airportCongestion: string;
+  currentDelayMinutes: number;
+  // Impact Agent inputs
+  meetingImportance: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  meetingFlexibility: 'RIGID' | 'SOMEWHAT_FLEXIBLE' | 'FLEXIBLE';
+  attendeeList: Array<{
+    name: string;
+    email: string;
+    importance: number;
+    isExecutive: boolean;
+  }>;
+  meetingLeadTimeMinutes: number;
+  // Connection Agent inputs (optional when trip has only 1 leg)
+  hasConnection?: boolean;
+  arrivalDistribution?: {
+    medianMinutes: number;
+    p10Minutes: number;
+    p90Minutes: number;
+  };
+  airportMinConnectionTime?: number;
+  terminalTransferMinutes?: number;
+  boardingCutoffMinutes?: number;
+  nextDepartureTime?: string;
+  requiresImmigration?: boolean;
+}
+
+export interface AdkPipelineResult {
+  success: boolean;
+  tripId: string;
+  runtime: 'GOOGLE_ADK_IN_MEMORY_RUNNER';
+  adkAppName: string;
+  adkEventCount: number;
+  timeResult: ValidatedTimeAgentOutput;
+  riskResult: ValidatedRiskAgentOutput;
+  impactResult: ValidatedImpactAgentOutput;
+  connectionResult?: ValidatedConnectionAgentOutput;
+  telemetry: AdkAgentTelemetry[];
+  errors: Array<{ agentId: string; error: string }>;
+  orchestrationInput: {
+    pArrive: number;
+    meetingWeight: number;
+    delayMinutes: number;
+    meetingImportance: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+    pMakeNextLeg: number;
+    timeRationale: string;
+    riskRationale: string;
+    impactRationale: string;
+    connectionRationale?: string;
+    delayMinutesInput: number;
+  };
+  combinedMetrics: {
+    pArrive: number;
+    pMakeNextLeg: number;
+    meetingWeight: number;
+    riskMultiplier: number;
+  };
 }
 
 // ============================================================
-// ADK Agent Definitions
+// ADK BaseAgent Nodes
 // ============================================================
 
-/**
- * Root Agent - Orchestrates all four agents via Google ADK 2.5.0
- */
-/**
- * Provider-neutral agent descriptor. The deterministic pipeline below is the
- * production fallback when an ADK provider is not configured.
- */
-export const rootAgent = {
-  name: 'ambient_travel_companion_root',
-  // Use gemini-1.5-flash as the model - will be configured by the runner
-  model: 'gemini-1.5-flash',
-  description: 'Ambient Travel Companion - Multi-agent decision orchestrator for travel disruption management',
-  instructions: `
-    You are the Ambient Travel Companion root agent. Coordinate the following four specialized agents:
+class TimeAdkAgent extends BaseAgent {
+  constructor() {
+    super({
+      name: 'time_agent',
+      description: 'Google ADK node computing log-normal arrival probabilities',
+    });
+  }
 
-    1. TIME AGENT: Predicts arrival time (P(arrive on time), P10/P50/P90 estimates). 
-       Input: estimatedArrival, remainingFlightMinutes, terminalClearanceMinutes, 
-              rideWaitMinutes, trafficMinutes, meetingDeadline, isDomestic.
-    
-    2. RISK AGENT: Computes risk multiplier [1.0, 2.0] from weather, delay trend, 
-       airport congestion, and current delay.
-    
-    3. IMPACT AGENT: Computes meeting impact score [0, 1] based on importance, 
-       attendees (with executive weighting), and flexibility.
-    
-    4. CONNECTION AGENT: Computes P(make next leg) [0, 1] given arrival distribution, 
-       connection time, transfer details, and immigration status.
-       
-    Orchestration rules:
-    - Time Agent runs first (independent, no dependencies)
-    - Risk Agent runs independently in parallel
-    - Impact Agent runs independently in parallel  
-    - Connection Agent runs after Time Agent completes (needs arrival distribution)
-    - All outputs flow into the Decision Orchestrator for policy selection (NORMAL/WARNING/CRITICAL/CONNECTION)
-    
-    Return a structured summary of all agent results with policy recommendations.
-  `,
-  // Register the ADK tools - these map to the tool functions defined above
-  tools: [timeAgentTool, riskAgentTool, impactAgentTool, connectionAgentTool],
-};
-
-// ============================================================
-// Tool Instances for ADK Runner
-// ============================================================
-
-/** Time Agent ADK Tool Instance */
-const timeAgentToolInstance = {
-  name: timeAgentTool.name,
-  description: timeAgentTool.description,
-  parameters: timeAgentTool.parameters,
-  // The execute function will call timeAgentToolFn
-  execute: async (args: any) => {
-    const result = await timeAgentToolFn(args);
-    return {
-      output: result,
-    };
-  },
-};
-
-/** Risk Agent ADK Tool Instance */
-const riskAgentToolInstance = {
-  name: riskAgentTool.name,
-  description: riskAgentTool.description,
-  parameters: riskAgentTool.parameters,
-  execute: async (args: any) => {
-    const result = await riskAgentToolFn(args);
-    return {
-      output: result,
-    };
-  },
-};
-
-/** Impact Agent ADK Tool Instance */
-const impactAgentToolInstance = {
-  name: impactAgentTool.name,
-  description: impactAgentTool.description,
-  parameters: impactAgentTool.parameters,
-  execute: async (args: any) => {
-    const result = await impactAgentToolFn(args);
-    return {
-      output: result,
-    };
-  },
-};
-
-/** Connection Agent ADK Tool Instance */
-const connectionAgentToolInstance = {
-  name: connectionAgentTool.name,
-  description: connectionAgentTool.description,
-  parameters: connectionAgentTool.parameters,
-  execute: async (args: any, env?: any) => {
-    // The ADK runner passes environment/context including previous agent outputs
-    const timeOutput = env?.previousAgentResults?.time_agent;
-    const result = await connectionAgentToolFn(args, timeOutput as any);
-    return {
-      output: result,
-    };
-  },
-};
-
-// ============================================================
-// Runner Configuration
-// ============================================================
-
-/**
- * Creates the ADK Runner configuration with all four agents registered.
- * 
- * @returns Object with rootAgent, memory, and execute pipeline function
- */
-export function createRunner() {
-  // Memory is optional; the runner can operate without an explicit memory instance
-  // when operating in a test/evaluation context. The pipeline executes agents
-  // sequentially with explicit data passing between them.
-  return {
-    rootAgent,
-    // memory removed - pipeline uses explicit data passing instead
-    async executePipeline(input: {
-      tripId: string;
-      // Time Agent inputs
-      estimatedArrival: string;
-      remainingFlightMinutes: number;
-      terminalClearanceMinutes: number;
-      rideWaitMinutes: number;
-      trafficMinutes: number;
-      meetingDeadline: string;
-      isDomestic: boolean;
-      // Risk Agent inputs
-      weatherConditions: string;
-      delayTrend: string;
-      airportCongestion: string;
-      currentDelayMinutes: number;
-      // Impact Agent inputs
-      meetingImportance: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-      meetingFlexibility: 'RIGID' | 'SOMEWHAT_FLEXIBLE' | 'FLEXIBLE';
-      attendeeList: Array<{
-        name: string;
-        email: string;
-        importance: number;
-        isExecutive: boolean;
-      }>;
-      meetingLeadTimeMinutes: number;
-      // Connection Agent inputs
-      arrivalDistribution?: {
-        medianMinutes: number;
-        p10Minutes: number;
-        p90Minutes: number;
-      };
-      airportMinConnectionTime?: number;
-      terminalTransferMinutes?: number;
-      boardingCutoffMinutes?: number;
-      nextDepartureTime: string;
-      requiresImmigration?: boolean;
-    }) {
-      console.log(`Starting ADK pipeline for trip: ${input.tripId}`);
-      
-      // Step 1: Run Time Agent first (other agents can start in parallel)
-      const timeResult = await TimeAgent.run({
+  protected async *runAsyncImpl(context: InvocationContext): AsyncGenerator<Event, void, void> {
+    const start = performance.now();
+    const input = context.session.state['pipelineInput'] as AdkPipelineInput;
+    try {
+      const result = await TimeAgent.run({
         estimatedArrival: input.estimatedArrival,
         remainingFlightMinutes: input.remainingFlightMinutes,
         terminalClearanceMinutes: input.terminalClearanceMinutes,
@@ -291,91 +189,403 @@ export function createRunner() {
         meetingDeadline: input.meetingDeadline,
         isDomestic: input.isDomestic,
       });
-      
-      console.log('Time Agent completed', { pArriveByDeadline: timeResult.pArriveByDeadline });
-      
-      // Step 2: Run Risk Agent independently in parallel (doesn't need time output)
-      const riskResult = await RiskAgent.run({
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      const telemetry: AdkAgentTelemetry = {
+        agentId: 'time',
+        agentName: 'Time Agent',
+        status: 'COMPLETED',
+        durationMs,
+        timestamp: new Date().toISOString(),
+      };
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: result,
+        actions: {
+          stateDelta: {
+            timeResult: result,
+            telemetry_time: telemetry,
+          },
+        },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      const fallback: ValidatedTimeAgentOutput = {
+        pArriveByDeadline: 0.5,
+        medianArrival: input.estimatedArrival,
+        p10Arrival: input.estimatedArrival,
+        p90Arrival: input.estimatedArrival,
+        confidence: 0,
+        rationale: `Time Agent failed safely: ${message}`,
+      };
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: fallback,
+        actions: {
+          stateDelta: {
+            timeResult: fallback,
+            error_time: message,
+            telemetry_time: {
+              agentId: 'time',
+              agentName: 'Time Agent',
+              status: 'FAILED',
+              durationMs,
+              error: message,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
+        },
+      });
+    }
+  }
+
+  protected async *runLiveImpl(_context: InvocationContext): AsyncGenerator<Event, void, void> {
+    // Live audio/video streaming not used for deterministic computation
+  }
+}
+
+class RiskAdkAgent extends BaseAgent {
+  constructor() {
+    super({
+      name: 'risk_agent',
+      description: 'Google ADK node computing weather/congestion/delay risk multiplier',
+    });
+  }
+
+  protected async *runAsyncImpl(context: InvocationContext): AsyncGenerator<Event, void, void> {
+    const start = performance.now();
+    const input = context.session.state['pipelineInput'] as AdkPipelineInput;
+    try {
+      const result = await RiskAgent.run({
         weatherConditions: input.weatherConditions,
         delayTrend: input.delayTrend,
         airportCongestion: input.airportCongestion,
         currentDelayMinutes: input.currentDelayMinutes,
       });
-      
-      console.log('Risk Agent completed', { riskMultiplier: riskResult.delayMultiplier });
-      
-      // Step 3: Run Impact Agent independently in parallel
-      const impactResult = await ImpactAgent.run({
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: result,
+        actions: {
+          stateDelta: {
+            riskResult: result,
+            telemetry_risk: {
+              agentId: 'risk',
+              agentName: 'Risk Agent',
+              status: 'COMPLETED',
+              durationMs,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
+        },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      const fallback: ValidatedRiskAgentOutput = {
+        delayMultiplier: 1.5,
+        riskFactors: [{ factor: 'agent_error_fallback', severity: 1.5, description: message }],
+        confidence: 0,
+        rationale: `Risk Agent failed safely: ${message}`,
+      };
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: fallback,
+        actions: {
+          stateDelta: {
+            riskResult: fallback,
+            error_risk: message,
+            telemetry_risk: {
+              agentId: 'risk',
+              agentName: 'Risk Agent',
+              status: 'FAILED',
+              durationMs,
+              error: message,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
+        },
+      });
+    }
+  }
+
+  protected async *runLiveImpl(_context: InvocationContext): AsyncGenerator<Event, void, void> {}
+}
+
+class ImpactAdkAgent extends BaseAgent {
+  constructor() {
+    super({
+      name: 'impact_agent',
+      description: 'Google ADK node computing meeting & attendee impact weight',
+    });
+  }
+
+  protected async *runAsyncImpl(context: InvocationContext): AsyncGenerator<Event, void, void> {
+    const start = performance.now();
+    const input = context.session.state['pipelineInput'] as AdkPipelineInput;
+    try {
+      const result = await ImpactAgent.run({
         meetingImportance: input.meetingImportance,
         meetingFlexibility: input.meetingFlexibility,
         attendeeList: input.attendeeList,
         meetingLeadTimeMinutes: input.meetingLeadTimeMinutes,
       });
-      
-      console.log('Impact Agent completed', { meetingWeight: impactResult.meetingWeight });
-      
-      // Step 4: Run Connection Agent (depends on Time Agent output)
-      // Build arrivalDistribution from Time Agent output
-      const now = Date.now();
-      const arrivalDistribution = {
-        medianMinutes: Math.round((new Date(timeResult.medianArrival).getTime() - now) / 60000),
-        p10Minutes: Math.round((new Date(timeResult.p10Arrival).getTime() - now) / 60000),
-        p90Minutes: Math.round((new Date(timeResult.p90Arrival).getTime() - now) / 60000),
-      };
-      
-      const connectionInput = {
-        arrivalDistribution,
-        airportMinConnectionTime: input.airportMinConnectionTime || 45,
-        terminalTransferMinutes: input.terminalTransferMinutes || 10,
-        boardingCutoffMinutes: input.boardingCutoffMinutes || 15,
-        nextDepartureTime: input.nextDepartureTime,
-        requiresImmigration: input.requiresImmigration || false,
-      };
-      
-      const connectionResult = await ConnectionAgent.run(connectionInput);
-      
-      console.log('Connection Agent completed', { pMakeNextLeg: connectionResult.pMakeNextLeg });
-      
-      // Step 5: Pass all outputs to Decision Orchestrator
-      const orchestrationInput = {
-        pArrive: timeResult.pArriveByDeadline,
-        meetingWeight: impactResult.meetingWeight,
-        delayMinutes: input.currentDelayMinutes,
-        meetingImportance: input.meetingImportance,
-        pMakeNextLeg: connectionResult.pMakeNextLeg,
-        // Additional fields for the decision orchestrator
-        timeRationale: timeResult.rationale,
-        riskRationale: riskResult.rationale,
-        impactRationale: impactResult.rationale,
-        connectionRationale: connectionResult.rationale,
-        delayMinutesInput: input.currentDelayMinutes,
-      };
-      
-      console.log('All agents completed, passing to Decision Orchestrator');
-      
-      return {
-        success: true,
-        tripId: input.tripId,
-        timeResult,
-        riskResult,
-        impactResult,
-        connectionResult,
-        orchestrationInput,
-        // Combined metrics for policy selection
-        combinedMetrics: {
-          pArrive: timeResult.pArriveByDeadline,
-          pMakeNextLeg: connectionResult.pMakeNextLeg,
-          meetingWeight: impactResult.meetingWeight,
-          riskMultiplier: riskResult.delayMultiplier,
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: result,
+        actions: {
+          stateDelta: {
+            impactResult: result,
+            telemetry_impact: {
+              agentId: 'impact',
+              agentName: 'Impact Agent',
+              status: 'COMPLETED',
+              durationMs,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
         },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      const fallback: ValidatedImpactAgentOutput = {
+        meetingWeight: 0.5,
+        attendeeList: [],
+        cancellationFlexibility: 'UNKNOWN',
+        rationale: `Impact Agent failed safely: ${message}`,
       };
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: fallback,
+        actions: {
+          stateDelta: {
+            impactResult: fallback,
+            error_impact: message,
+            telemetry_impact: {
+              agentId: 'impact',
+              agentName: 'Impact Agent',
+              status: 'FAILED',
+              durationMs,
+              error: message,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
+        },
+      });
+    }
+  }
+
+  protected async *runLiveImpl(_context: InvocationContext): AsyncGenerator<Event, void, void> {}
+}
+
+class ConnectionAdkAgent extends BaseAgent {
+  constructor() {
+    super({
+      name: 'connection_agent',
+      description: 'Google ADK node computing connection feasibility from Time Agent output',
+    });
+  }
+
+  protected async *runAsyncImpl(context: InvocationContext): AsyncGenerator<Event, void, void> {
+    const start = performance.now();
+    const input = context.session.state['pipelineInput'] as AdkPipelineInput;
+    if (input.hasConnection === false || !input.nextDepartureTime) {
+      return;
+    }
+    try {
+      const timeResult = context.session.state['timeResult'] as ValidatedTimeAgentOutput | undefined;
+      const now = Date.now();
+      const arrivalDistribution = input.arrivalDistribution ?? (
+        timeResult
+          ? {
+              medianMinutes: Math.round((new Date(timeResult.medianArrival).getTime() - now) / 60000),
+              p10Minutes: Math.round((new Date(timeResult.p10Arrival).getTime() - now) / 60000),
+              p90Minutes: Math.round((new Date(timeResult.p90Arrival).getTime() - now) / 60000),
+            }
+          : { medianMinutes: 60, p10Minutes: 45, p90Minutes: 90 }
+      );
+
+      const result = await ConnectionAgent.run({
+        arrivalDistribution,
+        airportMinConnectionTime: input.airportMinConnectionTime ?? 45,
+        terminalTransferMinutes: input.terminalTransferMinutes ?? 10,
+        boardingCutoffMinutes: input.boardingCutoffMinutes ?? 15,
+        nextDepartureTime: input.nextDepartureTime,
+        requiresImmigration: input.requiresImmigration ?? false,
+      });
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: result,
+        actions: {
+          stateDelta: {
+            connectionResult: result,
+            telemetry_connection: {
+              agentId: 'connection',
+              agentName: 'Connection Agent',
+              status: 'COMPLETED',
+              durationMs,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
+        },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const durationMs = Math.max(1, Math.round(performance.now() - start));
+      const fallback: ValidatedConnectionAgentOutput = {
+        pMakeNextLeg: 0,
+        connectionRisk: 'HIGH',
+        requiredBufferMinutes: 45,
+        recommendation: 'REBOOK_IMMEDIATELY',
+        rationale: `Connection Agent failed safely: ${message}`,
+      };
+      yield createEvent({
+        invocationId: context.invocationId,
+        author: this.name,
+        output: fallback,
+        actions: {
+          stateDelta: {
+            connectionResult: fallback,
+            error_connection: message,
+            telemetry_connection: {
+              agentId: 'connection',
+              agentName: 'Connection Agent',
+              status: 'FAILED',
+              durationMs,
+              error: message,
+              timestamp: new Date().toISOString(),
+            } satisfies AdkAgentTelemetry,
+          },
+        },
+      });
+    }
+  }
+
+  protected async *runLiveImpl(_context: InvocationContext): AsyncGenerator<Event, void, void> {}
+}
+
+// ============================================================
+// ADK Root Agent Topology & Runner Execution
+// ============================================================
+
+export function buildRootAdkAgent() {
+  const parallelTriage = new ParallelAgent({
+    name: 'parallel_triage_agents',
+    description: 'Runs Time, Risk, and Impact agents concurrently via Google ADK',
+    subAgents: [new TimeAdkAgent(), new RiskAdkAgent(), new ImpactAdkAgent()],
+  });
+
+  return new SequentialAgent({
+    name: 'ambient_travel_companion_root',
+    description:
+      'Ambient Travel Companion - Google ADK multi-agent orchestrator (parallel triage -> connection dependency)',
+    subAgents: [parallelTriage, new ConnectionAdkAgent()],
+  });
+}
+
+export const rootAgent = {
+  name: 'ambient_travel_companion_root',
+  model: 'gemini-1.5-flash',
+  description: 'Ambient Travel Companion - Multi-agent decision orchestrator via Google ADK 2.5.0',
+  tools: [timeAgentTool, riskAgentTool, impactAgentTool, connectionAgentTool],
+};
+
+export async function runAdkPipeline(input: AdkPipelineInput): Promise<AdkPipelineResult> {
+  const adkAgent = buildRootAdkAgent();
+  const appName = 'ambient-travel-companion-adk';
+  const runner = new InMemoryRunner({ agent: adkAgent, appName });
+
+  const stateDelta: Record<string, unknown> = {
+    pipelineInput: input,
+  };
+
+  let eventCount = 0;
+  const collectedState: Record<string, unknown> = {};
+
+  for await (const evt of runner.runEphemeral({
+    userId: `trip-${input.tripId}`,
+    newMessage: {
+      role: 'user',
+      parts: [{ text: `Evaluate travel disruption for trip ${input.tripId}` }],
+    },
+    stateDelta,
+  })) {
+    eventCount += 1;
+    if (evt.actions?.stateDelta) {
+      Object.assign(collectedState, evt.actions.stateDelta);
+    }
+  }
+
+  const timeResult = collectedState['timeResult'] as ValidatedTimeAgentOutput;
+  const riskResult = collectedState['riskResult'] as ValidatedRiskAgentOutput;
+  const impactResult = collectedState['impactResult'] as ValidatedImpactAgentOutput;
+  const connectionResult = collectedState['connectionResult'] as ValidatedConnectionAgentOutput | undefined;
+
+  const telemetry: AdkAgentTelemetry[] = [];
+  for (const key of ['telemetry_time', 'telemetry_risk', 'telemetry_impact', 'telemetry_connection'] as const) {
+    const t = collectedState[key] as AdkAgentTelemetry | undefined;
+    if (t) telemetry.push(t);
+  }
+
+  const errors: Array<{ agentId: string; error: string }> = [];
+  for (const agentId of ['time', 'risk', 'impact', 'connection'] as const) {
+    const errMsg = collectedState[`error_${agentId}`] as string | undefined;
+    if (errMsg) errors.push({ agentId, error: errMsg });
+  }
+
+  const pMakeNextLeg = connectionResult?.pMakeNextLeg ?? 1.0;
+
+  return {
+    success: errors.length === 0,
+    tripId: input.tripId,
+    runtime: 'GOOGLE_ADK_IN_MEMORY_RUNNER',
+    adkAppName: appName,
+    adkEventCount: eventCount,
+    timeResult,
+    riskResult,
+    impactResult,
+    connectionResult,
+    telemetry,
+    errors,
+    orchestrationInput: {
+      pArrive: timeResult.pArriveByDeadline,
+      meetingWeight: impactResult.meetingWeight,
+      delayMinutes: input.currentDelayMinutes,
+      meetingImportance: input.meetingImportance,
+      pMakeNextLeg,
+      timeRationale: timeResult.rationale,
+      riskRationale: riskResult.rationale,
+      impactRationale: impactResult.rationale,
+      connectionRationale: connectionResult?.rationale,
+      delayMinutesInput: input.currentDelayMinutes,
+    },
+    combinedMetrics: {
+      pArrive: timeResult.pArriveByDeadline,
+      pMakeNextLeg,
+      meetingWeight: impactResult.meetingWeight,
+      riskMultiplier: riskResult.delayMultiplier,
     },
   };
 }
 
-// ============================================================
-// Export Types for ADK Integration
-// ============================================================
+export function createRunner() {
+  const adkAgent = buildRootAdkAgent();
+  return {
+    rootAgent,
+    adkAgent,
+    executePipeline: runAdkPipeline,
+  };
+}
 
 export type {
   ValidatedTimeAgentInput,

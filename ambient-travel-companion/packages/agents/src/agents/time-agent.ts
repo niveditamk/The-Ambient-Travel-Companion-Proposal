@@ -37,30 +37,24 @@ export class TimeAgent {
       isDomestic,
     } = input;
 
-    // Base flight time in minutes (estimated arrival - scheduled departure logic)
-    // We derive the base arrival distribution from the estimated arrival time
-    const baseMinutes = remainingFlightMinutes;
+    // Base flight time remaining in minutes from now
+    const baseMinutes = Math.max(0, remainingFlightMinutes);
 
-    // Apply adjustments for terminal clearance and ground transport
-    const totalGroundMinutes = terminalClearanceMinutes + rideWaitMinutes;
+    // Total ground minutes: terminal clearance + ride wait + traffic
+    const totalGroundMinutes = terminalClearanceMinutes + rideWaitMinutes + trafficMinutes;
 
-    // Effective arrival time accounting for ground transport
-    const effectiveArrivalMinutes = baseMinutes + totalGroundMinutes;
+    // Effective total travel time in minutes from now (minimum 1 min)
+    const effectiveArrivalMinutes = Math.max(1, baseMinutes + totalGroundMinutes);
 
-    // Traffic adjustment - traffic minutes add variance and shift
-    const trafficVarianceFactor = 1 + (trafficMinutes / 60) * 0.1; // 10% variance per hour of traffic
-    const adjustedSigma = LOGNORMAL_SIGMA * trafficVarianceFactor;
-    const adjustedMu = Math.log(effectiveArrivalMinutes) + (adjustedSigma ** 2) / 2;
+    // Log-normal parameters: median = effectiveArrivalMinutes, spread increases with traffic & international clearance
+    const trafficVarianceFactor = 1 + (trafficMinutes / 60) * 0.15;
+    const adjustedSigma = Math.min(0.6, 0.15 * trafficVarianceFactor + (isDomestic ? 0 : 0.05));
+    const adjustedMu = Math.log(effectiveArrivalMinutes);
 
-    // Log-normal: if X ~ LogNormal(mu, sigma), then ln(X) ~ Normal(mu, sigma^2)
     // Median of log-normal is e^mu
     const medianArrivalMinutes = Math.exp(adjustedMu);
 
-    // Mean of log-normal is e^(mu + sigma^2/2)
-    const meanArrivalMinutes = Math.exp(adjustedMu + (adjustedSigma ** 2) / 2);
-
     // P10, P50, P90 for the log-normal distribution
-    // For standard normal z-scores: z10 = -1.2816, z50 = 0, z90 = 1.2816
     const z10 = -1.28155;
     const z50 = 0;
     const z90 = 1.28155;
@@ -69,24 +63,24 @@ export class TimeAgent {
     const p50Minutes = Math.exp(adjustedMu + z50 * adjustedSigma); // = median
     const p90Minutes = Math.exp(adjustedMu + z90 * adjustedSigma);
 
-    // Convert to absolute times
+    // Convert to absolute times relative to now (preserving estimatedArrival anchor if in future)
     const now = Date.now();
     const estimatedArrivalMs = estimatedArrival ? new Date(estimatedArrival).getTime() : now;
     const deadlineMs = meetingDeadline ? new Date(meetingDeadline).getTime() : Infinity;
 
-    // Calculate probabilities
     // P(arrive by deadline) = P(log-normal <= deadline_minutes)
-    // In log-space: (ln(deadline) - mu) / sigma
     const deadlineMinutes = (deadlineMs - now) / 60000;
-    const pArriveByDeadline = isDomestic
-      ? this.computeLogNormalCDF(deadlineMinutes, adjustedMu, adjustedSigma)
-      : this.computeLogNormalCDF(deadlineMinutes * 1.15, adjustedMu, adjustedSigma); // 15% international buffer
+    const pArriveByDeadline =
+      deadlineMinutes <= 0
+        ? 0
+        : isDomestic
+        ? this.computeLogNormalCDF(deadlineMinutes, adjustedMu, adjustedSigma)
+        : this.computeLogNormalCDF(deadlineMinutes, adjustedMu, adjustedSigma);
 
-    // P(arrive on time) - defined as arriving before the meeting deadline with some buffer
-    const onTimeThreshold = Math.max(0, deadlineMinutes - 15); // 15 min buffer
-    const pArriveOnTime = this.computeLogNormalCDF(onTimeThreshold, adjustedMu, adjustedSigma);
+    const onTimeThreshold = Math.max(0, deadlineMinutes - 15);
+    const pArriveOnTime =
+      onTimeThreshold <= 0 ? 0 : this.computeLogNormalCDF(onTimeThreshold, adjustedMu, adjustedSigma);
 
-    // Rationale
     const rationale = this.generateRationale(
       effectiveArrivalMinutes,
       pArriveOnTime,
@@ -95,17 +89,17 @@ export class TimeAgent {
       isDomestic
     );
 
-    // Format datetime outputs
-    const medianArrival = new Date(estimatedArrivalMs + medianArrivalMinutes * 60000).toISOString();
-    const p10Arrival = new Date(estimatedArrivalMs + p10Minutes * 60000).toISOString();
-    const p90Arrival = new Date(estimatedArrivalMs + p90Minutes * 60000).toISOString();
+    const anchorMs = estimatedArrivalMs > now ? now : now;
+    const medianArrival = new Date(anchorMs + p50Minutes * 60000).toISOString();
+    const p10Arrival = new Date(anchorMs + p10Minutes * 60000).toISOString();
+    const p90Arrival = new Date(anchorMs + p90Minutes * 60000).toISOString();
 
     return {
-      pArriveByDeadline: Math.min(Math.max(pArriveByDeadline, 0), 1),
+      pArriveByDeadline: Number(Math.min(Math.max(pArriveByDeadline, 0), 1).toFixed(4)),
       medianArrival,
       p10Arrival,
       p90Arrival,
-      confidence: 1 - Math.min(adjustedSigma * 2, 1),
+      confidence: Number((1 - Math.min(adjustedSigma * 1.2, 0.45)).toFixed(4)),
       rationale,
     };
   }

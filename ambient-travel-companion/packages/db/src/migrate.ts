@@ -1,16 +1,19 @@
-import migrate from 'drizzle-kit/migrate';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/libsql/migrator';
+import { createDatabase } from './connection.js';
 
- migrate({
-    out: './dist/',
-    schema: './index.ts',
-    pretty: true,
-    // strict: false,
-    // useSingleTransaction: false,
-    // ignoreGoals: false,
-    // warnOnly: true,
-}).then(() => {
-    console.log('Migration completed successfully');
-}).catch((err) => {
-    console.error('Migration failed:', err);
-    process.exit(1);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(__dirname, '../drizzle');
+
+async function main() {
+  const targetDb = process.env.DATABASE_URL ?? './data/atc.db';
+  const db = createDatabase(targetDb);
+  await migrate(db, { migrationsFolder });
+  console.log(`Migrations from ${migrationsFolder} applied cleanly to ${targetDb}`);
+}
+
+main().catch((err) => {
+  console.error('Migration failed:', err);
+  process.exit(1);
 });

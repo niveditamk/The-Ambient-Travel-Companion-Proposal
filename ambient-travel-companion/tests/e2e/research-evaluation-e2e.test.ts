@@ -85,6 +85,7 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     const res = await app.inject({
       method: 'POST',
       url: '/api/research/cfs/validate',
+      headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         tripId: 'TRIP-CFS-CHECK',
         systemName: 'STATIC_RULE_BASED',
@@ -119,6 +120,7 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     const res = await app.inject({
       method: 'POST',
       url: '/api/research/plg/record',
+      headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         tripId: 'TRIP-PLG-01',
         systemName: 'PROPOSED_ATC',
@@ -147,6 +149,7 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     const e1 = await app.inject({
       method: 'POST',
       url: '/api/research/nrcd/expense',
+      headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         tripId: 'TRIP-NRCD-01',
         recoveryEventId: evtId,
@@ -166,6 +169,7 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     const dup = await app.inject({
       method: 'POST',
       url: '/api/research/nrcd/expense',
+      headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         tripId: 'TRIP-NRCD-01',
         recoveryEventId: evtId,
@@ -184,6 +188,7 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     const nrcdRes = await app.inject({
       method: 'POST',
       url: '/api/research/nrcd/evaluate',
+      headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         tripId: 'TRIP-NRCD-01',
         recoveryEventId: evtId,
@@ -232,12 +237,20 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     expect(repRes.json().data.deterministicMatch).toBe(true);
 
     // 4. Export Markdown, CSV, JSON reports from persisted data
-    const mdRes = await app.inject({ method: 'GET', url: `/api/research/experiments/${exp.id}/report?format=markdown` });
+    const mdRes = await app.inject({
+      method: 'GET',
+      url: `/api/research/experiments/${exp.id}/report?format=markdown`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
     expect(mdRes.statusCode).toBe(200);
     expect(mdRes.body).toContain(exp.id);
     expect(mdRes.body).toContain('PROPOSED_ATC');
 
-    const csvRes = await app.inject({ method: 'GET', url: `/api/research/experiments/${exp.id}/report?format=csv` });
+    const csvRes = await app.inject({
+      method: 'GET',
+      url: `/api/research/experiments/${exp.id}/report?format=csv`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
     expect(csvRes.statusCode).toBe(200);
     expect(csvRes.body).toContain('cprPercent,cfsFeasible');
 
@@ -247,7 +260,11 @@ describe('E2E: Research Evaluation Metrics, 3-System Benchmarks & Persistence', 
     app = await buildApp();
     await app.ready();
 
-    const afterRestart = await app.inject({ method: 'GET', url: `/api/research/experiments/${exp.id}` });
+    const afterRestart = await app.inject({
+      method: 'GET',
+      url: `/api/research/experiments/${exp.id}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
     expect(afterRestart.statusCode).toBe(200);
     expect(afterRestart.json().data.experiment.id).toBe(exp.id);
     expect(afterRestart.json().data.trials.length).toBe(18);

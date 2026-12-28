@@ -65,31 +65,24 @@ export class ConnectionAgent {
     // 2. Compute total transfer time
     const totalTransferTime = terminalTransferMinutes;
 
-    // 3. Compute boardding cutoff relative to next departure
-    // Boarding typically starts 30-45 minutes before departure
-    const boardingStartMinutes = boardingCutoffMinutes || 
-      Math.max(30, Math.round((new Date(nextDepartureTime).getTime() - new Date().getTime()) / 60000) * 0.8);
+    // 3. Compute time until next departure from now and effective connection buffer
+    const nextDepartureMs = new Date(nextDepartureTime).getTime();
+    const minutesUntilNextDeparture = Number.isFinite(nextDepartureMs)
+      ? (nextDepartureMs - Date.now()) / 60_000
+      : 0;
+    const rawConnectionWindow = minutesUntilNextDeparture - arrivalDistribution.medianMinutes;
+    const requiredTransfer = totalTransferTime + (boardingCutoffMinutes || 15) + (requiresImmigration ? 25 : 0);
+    const availableTime = Math.max(0, rawConnectionWindow);
 
-    // 4. Compute the effective available time
-    const availableTime = Math.max(0, boardingStartMinutes - totalTransferTime);
-
-    // 5. Compute P(make next leg) using a logistic-like function
-    // The probability decreases as the gap between available time and minimum required narrows
-    const timeBuffer = availableTime - baseMinConnection;
-
-    // Logistic function: P = 1 / (1 + e^(-k * buffer))
-    // k controls the steepness of the transition
-    const k = 0.1; // transition steepness per minute
-    const pMakeNextLeg = 1 / (1 + Math.exp(-k * timeBuffer));
-
-    // 6. Apply penalties for immigration and transfer mode
-    let immigrationPenalty = 1.0;
+    // 4. Compute P(make next leg) based on available buffer vs required transfer + MCT
+    const requiredThreshold = Math.max(baseMinConnection, requiredTransfer);
+    const timeBuffer = availableTime - requiredThreshold;
+    const k = 0.12;
+    let adjustedP = availableTime <= 0 ? 0 : 1 / (1 + Math.exp(-k * timeBuffer));
     if (requiresImmigration) {
-      immigrationPenalty = 1 - IMMIGRATION_FACTOR; // 25% penalty for immigration
+      adjustedP = Math.max(0, adjustedP * (1 - IMMIGRATION_FACTOR));
     }
-
-    // 7. Adjust probability based on adjustments
-    const adjustedP = Math.min(1.0, pMakeNextLeg / immigrationPenalty);
+    adjustedP = Math.min(1.0, Math.max(0.0, adjustedP));
 
     // 8. Determine connection risk level
     const connectionRisk = this.getConnectionRisk(adjustedP);

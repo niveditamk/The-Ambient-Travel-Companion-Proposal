@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="ATC CONTROL TOWER">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#081C2C" />
+      <stop offset="100%" stop-color="#0F3654" />
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#20C7B7" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#20C7B7" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#20C7B7" stop-opacity="0.08" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="480" fill="url(#bg)" />
+  <circle cx="920" cy="125" r="95" fill="#20C7B7" fill-opacity="0.14" />
+  <circle cx="920" cy="125" r="150" fill="none" stroke="#20C7B7" stroke-opacity="0.2" stroke-dasharray="6 8" />
+  <path d="M0 375 Q600 325 1200 375 L1200 480 L0 480 Z" fill="url(#glow)" />
+  <path d="M540 390 L570 160 L630 160 L660 390 Z M500 160 L700 160 L680 110 L520 110 Z M580 70 L620 70 L600 110 Z" fill="#20C7B7" fill-opacity="0.32" stroke="#20C7B7" stroke-width="2.5" stroke-linejoin="round" />
+  <g font-family="Inter, system-ui, sans-serif" fill="#F8FAFC">
+    <text x="64" y="76" font-size="16" font-weight="600" letter-spacing="3" fill="#20C7B7">AMBIENT TRAVEL COMPANION</text>
+    <text x="64" y="112" font-size="28" font-weight="700" letter-spacing="1">ATC CONTROL TOWER</text>
+  </g>
+</svg>

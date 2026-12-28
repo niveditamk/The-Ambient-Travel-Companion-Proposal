@@ -17,6 +17,7 @@ import {
   researchScenarios,
 } from '../db/schema.js';
 import { authorizeActor } from '../services/security.service.js';
+import { ADMIN_PORTAL_ROLES, authenticateRequest } from '../middleware/auth.js';
 import {
   computeCfsFormula,
   evaluateCommitmentPreservation,
@@ -74,6 +75,7 @@ const evaluateCprSchema = z.object({
       destination: z.string().nullable().optional(),
       costUsd: z.number().nonnegative().optional(),
       reason: z.string().optional(),
+      metadata: z.record(z.unknown()).optional(),
     }),
   ),
 });
@@ -163,6 +165,7 @@ const plgSchema = z.object({
   revalidatedBeforeExecAt: z.number().nullable().optional(),
   providerConfirmationRef: z.string().nullable().optional(),
   holdState: z.enum(['NONE', 'SEARCHED', 'HELD', 'CONFIRMED', 'FAILED']),
+  evidenceSource: z.enum(['INVENTORY_SIMULATOR', 'PROVIDER_SANDBOX', 'LIVE_PROVIDER', 'ASSUMED_OFFSET']).optional(),
   reactiveBaselineMinutes: z.number().optional(),
   isTestScenario: z.boolean().optional(),
 });
@@ -182,7 +185,7 @@ const expenseSchema = z.object({
   ]),
   originalAmount: z.number().nonnegative(),
   originalCurrency: z.string().min(3).max(3).default('USD'),
-  costType: z.enum(['ESTIMATED', 'CONFIRMED']).default('CONFIRMED'),
+  costType: z.enum(['ESTIMATED', 'SIMULATED', 'CONFIRMED']).default('CONFIRMED'),
   providerRef: z.string().optional(),
   idempotencyKey: z.string().min(3),
   description: z.string().min(3),
@@ -191,8 +194,15 @@ const expenseSchema = z.object({
 export async function researchRoutes(app: FastifyInstance) {
   await ensureDefaultResearchDataset(app.db);
 
+  app.addHook('preHandler', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return reply;
+  });
+
   // ── Aggregated Overview ────────────────────────────────────────────────────
-  app.get('/overview', async () => {
+  app.get('/overview', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const [cprRows, cfsRows, plgRows, nrcdRows, expRows, experiments, scenarios, mods, expenses] =
       await Promise.all([
         app.db.select().from(cprEvaluations).orderBy(desc(cprEvaluations.evaluatedAt)).limit(100),
@@ -268,7 +278,9 @@ export async function researchRoutes(app: FastifyInstance) {
   });
 
   // ── 1. CPR Endpoints ───────────────────────────────────────────────────────
-  app.get('/cpr', async () => {
+  app.get('/cpr', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const [baselines, evaluations, modifications] = await Promise.all([
       app.db.select().from(itineraryBaselines).orderBy(desc(itineraryBaselines.frozenAt)).limit(40),
       app.db.select().from(cprEvaluations).orderBy(desc(cprEvaluations.evaluatedAt)).limit(60),
@@ -313,7 +325,9 @@ export async function researchRoutes(app: FastifyInstance) {
   });
 
   // ── 2. CFS Endpoints ───────────────────────────────────────────────────────
-  app.get('/cfs', async () => {
+  app.get('/cfs', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const rows = await app.db
       .select()
       .from(constraintValidations)
@@ -333,6 +347,13 @@ export async function researchRoutes(app: FastifyInstance) {
   });
 
   app.post('/cfs/validate', async (request, reply) => {
+    const auth = await authorizeActor(
+      request,
+      app.db,
+      ['ADMIN', 'APPROVER', 'OPERATOR', 'TRAVELLER'],
+      '/api/research/cfs/validate',
+    );
+    if (!auth.authorized) return reply.code(auth.statusCode).send({ success: false, error: auth.error });
     const data = validateCfsSchema.parse(request.body);
     const res = await evaluateConstraintFeasibility(app.db, data);
     if (!res.feasible) {
@@ -368,6 +389,13 @@ export async function researchRoutes(app: FastifyInstance) {
   });
 
   app.post('/plg/record', async (request, reply) => {
+    const auth = await authorizeActor(
+      request,
+      app.db,
+      ['ADMIN', 'APPROVER', 'OPERATOR'],
+      '/api/research/plg/record',
+    );
+    if (!auth.authorized) return reply.code(auth.statusCode).send({ success: false, error: auth.error });
     const data = plgSchema.parse(request.body);
     const res = await recordProactiveTimeline(app.db, data);
     return reply.code(201).send({ success: true, data: res });
@@ -383,12 +411,26 @@ export async function researchRoutes(app: FastifyInstance) {
   });
 
   app.post('/nrcd/expense', async (request, reply) => {
+    const auth = await authorizeActor(
+      request,
+      app.db,
+      ['ADMIN', 'APPROVER', 'OPERATOR'],
+      '/api/research/nrcd/expense',
+    );
+    if (!auth.authorized) return reply.code(auth.statusCode).send({ success: false, error: auth.error });
     const data = expenseSchema.parse(request.body);
     const res = await recordRecoveryExpenseIdempotent(app.db, data);
     return reply.code(res.duplicate ? 200 : 201).send({ success: true, data: res });
   });
 
   app.post('/nrcd/evaluate', async (request, reply) => {
+    const auth = await authorizeActor(
+      request,
+      app.db,
+      ['ADMIN', 'APPROVER', 'OPERATOR'],
+      '/api/research/nrcd/evaluate',
+    );
+    if (!auth.authorized) return reply.code(auth.statusCode).send({ success: false, error: auth.error });
     const body = z
       .object({
         tripId: z.string().min(1),

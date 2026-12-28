@@ -2,7 +2,7 @@ import { drizzle } from 'drizzle-orm/libsql';
 import { createClient } from '@libsql/client';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as schema from './schema/index.js';
+import * as schema from './schema.js';
 
 export type DrizzleDB = ReturnType<typeof createDatabase>;
 

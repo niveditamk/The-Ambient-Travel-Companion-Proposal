@@ -1,0 +1,41 @@
+{
+  "name": "Scenario D: Flight cancellation",
+  "description": "Flight cancelled due to severe weather making operations unsafe",
+  "tripId": "trip-test-d",
+  "flightLegs": [
+    {
+      "flightNumber": "DL300",
+      "tripId": "trip-test-d",
+      "status": "CANCELLED",
+      "delayMinutes": 0,
+      "delayReason": "Severe weather - operations suspended",
+      "scheduledDeparture": "2024-01-15T10:00:00Z",
+      "scheduledArrival": "2024-01-15T13:30:00Z",
+      "actualDeparture": null,
+      "actualArrival": null,
+      "origin": "ATL",
+      "destination": "JFK",
+      "gate": "B22",
+      "terminal": "4",
+      "equipment": "Airbus A321"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting-d1",
+      "tripId": "trip-test-d",
+      "title": "Conference Keynote",
+      "importance": "CRITICAL",
+      "flexibility": "RIGID",
+      "attendees": [
+        {"name": "Conference Org", "email": "org@conference.com", "isExecutive": true}
+      ]
+    }
+  ],
+  "expectedOutcome": {
+    "policy": "CONNECTION",
+    "pArriveByDeadline": 0.0,
+    "pMakeNextLeg": 0.0,
+    "notificationQuality": "critical"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@atc/agents",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "check:adk": "node -e \"import('@google/adk').then(() => console.log('Google ADK import: OK'))\""
+  },
+  "dependencies": {
+    "@atc/shared": "file:../shared",
+    "@google/adk": "^2.5.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@google/adk-devtools": "^2.5.0",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.0"
+  }
+}

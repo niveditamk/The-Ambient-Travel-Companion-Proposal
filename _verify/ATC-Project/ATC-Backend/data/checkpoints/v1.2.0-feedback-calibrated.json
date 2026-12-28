@@ -1,0 +1,24 @@
+{
+  "version": "v1.2.0-feedback-calibrated",
+  "createdAt": 1798474086686,
+  "trainer": "ts-heldout-logistic-calibrator",
+  "weights": {
+    "w0": 1.324405,
+    "w1": 2.042214,
+    "w2": 1.580829
+  },
+  "heldOutMetrics": {
+    "brierScore": 0.6377,
+    "calibrationError": 0.6885,
+    "accuracy": 0.25
+  },
+  "baselineMetrics": {
+    "brierScore": 0.1255,
+    "calibrationError": 0.3175,
+    "accuracy": 0.75
+  },
+  "improvedOverBaseline": false,
+  "validatedFeedbackIds": [
+    "hfb-UF9RQ5SKLifu"
+  ]
+}

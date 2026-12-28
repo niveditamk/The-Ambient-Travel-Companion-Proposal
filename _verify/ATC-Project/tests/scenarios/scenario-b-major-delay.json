@@ -1,0 +1,41 @@
+{
+  "name": "Scenario B: Major delay 90 min, mechanical issue",
+  "description": "Major flight delay of 90 minutes due to mechanical issue requiring engine inspection",
+  "tripId": "trip-test-b",
+  "flightLegs": [
+    {
+      "flightNumber": "AA100",
+      "tripId": "trip-test-b",
+      "status": "DELAYED",
+      "delayMinutes": 90,
+      "delayReason": "Mechanical issue - engine inspection required",
+      "scheduledDeparture": "2024-01-15T10:00:00Z",
+      "scheduledArrival": "2024-01-15T13:30:00Z",
+      "actualDeparture": "2024-01-15T10:00:00Z",
+      "actualArrival": "2024-01-15T15:00:00Z",
+      "origin": "SFO",
+      "destination": "JFK",
+      "gate": "B22",
+      "terminal": "4",
+      "equipment": "Boeing 777-300ER"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting-b1",
+      "tripId": "trip-test-b",
+      "title": "Executive Retreat",
+      "importance": "CRITICAL",
+      "flexibility": "RIGID",
+      "attendees": [
+        {"name": "Exec One", "email": "exec@company.com", "isExecutive": true}
+      ]
+    }
+  ],
+  "expectedOutcome": {
+    "policy": "CRITICAL",
+    "pArriveByDeadline": 0.30,
+    "pMakeNextLeg": 0.20,
+    "notificationQuality": "high"
+  }
+}

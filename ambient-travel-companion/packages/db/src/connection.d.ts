@@ -1,4 +1,4 @@
-import * as schema from './schema/index.js';
+import * as schema from './schema.js';
 export type DrizzleDB = ReturnType<typeof createDatabase>;
 export declare function createDatabase(dbPath?: string): import("drizzle-orm/libsql").LibSQLDatabase<typeof schema> & {
     $client: import("@libsql/client").Client;

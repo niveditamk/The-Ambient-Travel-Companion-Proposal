@@ -1,0 +1,66 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --atc-admin-bg: #faf8fb;
+    --atc-admin-white: #ffffff;
+    --atc-admin-lavender: #f4e8fc;
+    --atc-admin-peach: #ffe5d5;
+    --atc-admin-orchid: #762197;
+    --atc-admin-marigold: #ffbc12;
+    --atc-admin-graphite: #302b36;
+    --atc-admin-muted: #6b6275;
+    --atc-admin-border: #e6d5f5;
+  }
+
+  body {
+    background-color: var(--atc-admin-bg);
+    color: var(--atc-admin-graphite);
+    @apply min-h-screen font-sans antialiased selection:bg-[#F4E8FC] selection:text-[#302B36];
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #faf8fb;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #d8c2ec;
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #762197;
+  }
+}
+
+.atc-aircraft-marker {
+  transition: transform 0.5s ease-out, left 0.5s ease-out;
+}
+
+.atc-surface-panel {
+  background-color: #ffffff;
+  border: 1px solid #e6d5f5;
+  box-shadow: 0 2px 10px rgba(48, 43, 54, 0.05);
+}
+
+.atc-sky-panel {
+  background: linear-gradient(135deg, #ffffff 0%, #f4e8fc 100%);
+  border: 1px solid #e6d5f5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atc-aircraft-marker {
+    transition: none !important;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}

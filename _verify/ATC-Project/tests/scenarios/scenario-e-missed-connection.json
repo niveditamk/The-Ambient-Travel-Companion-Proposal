@@ -1,0 +1,57 @@
+{
+  "name": "Scenario E: Missed connecting flight",
+  "description": "Flight delay causes missed connection, requiring rebooking",
+  "tripId": "trip-test-e",
+  "flightLegs": [
+    {
+      "flightNumber": "AA100",
+      "tripId": "trip-test-e",
+      "status": "DELAYED",
+      "delayMinutes": 120,
+      "delayReason": "Weather - widespread thunderstorms",
+      "scheduledDeparture": "2024-01-15T08:00:00Z",
+      "scheduledArrival": "2024-01-15T11:30:00Z",
+      "actualDeparture": "2024-01-15T08:00:00Z",
+      "actualArrival": "2024-01-15T13:00:00Z",
+      "origin": "SFO",
+      "destination": "ORD",
+      "gate": "B22",
+      "terminal": "4",
+      "equipment": "Boeing 777-300ER"
+    },
+    {
+      "flightNumber": "UA500",
+      "tripId": "trip-test-e",
+      "status": "DELAYED",
+      "delayMinutes": 20,
+      "delayReason": "Inbound aircraft delayed",
+      "scheduledDeparture": "2024-01-15T14:00:00Z",
+      "scheduledArrival": "2024-01-15T16:30:00Z",
+      "actualDeparture": "2024-01-15T14:00:00Z",
+      "actualArrival": "2024-01-15T16:50:00Z",
+      "origin": "ORD",
+      "destination": "JFK",
+      "gate": "C15",
+      "terminal": "3",
+      "equipment": "Airbus A320"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting-e1",
+      "tripId": "trip-test-e",
+      "title": "Board Meeting",
+      "importance": "HIGH",
+      "flexibility": "SOMEWHAT_FLEXIBLE",
+      "attendees": [
+        {"name": "Team Lead", "email": "lead@company.com", "isExecutive": true}
+      ]
+    }
+  ],
+  "expectedOutcome": {
+    "policy": "CONNECTION",
+    "pArriveByDeadline": 0.40,
+    "pMakeNextLeg": 0.25,
+    "notificationQuality": "high"
+  }
+}

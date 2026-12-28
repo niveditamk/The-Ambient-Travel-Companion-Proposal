@@ -1,8 +1,7 @@
 import { eq, desc, asc, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import type { DrizzleDB } from '../connection.js';
-import { decisionLedger } from '../schema/decision-ledger.js';
-import type { DecisionLedgerEntry, NewDecisionLedgerEntry } from '../schema/decision-ledger.js';
+import { decisionLedger, type DecisionLedgerEntry, type NewDecisionLedgerEntry } from '../schema.js';
 
 export type AppendDecisionLedgerInput = Omit<NewDecisionLedgerEntry, 'sequenceNumber'> & {
   sequenceNumber?: number;
@@ -38,7 +37,6 @@ export class DecisionLedgerRepository {
       ...data,
       id: data.id ?? randomUUID(),
       timestamp: data.timestamp ?? Date.now(),
-      createdAt: data.createdAt ?? Date.now(),
       sequenceNumber,
     };
 

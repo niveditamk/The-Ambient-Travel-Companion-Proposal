@@ -42,9 +42,11 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     approverToken = await login('approver@acme.com', 'atc-approver-2026');
     viewerToken = await login('viewer@acme.com', 'atc-viewer-2026');
 
+    const hdrs = { Authorization: `Bearer ${adminToken}` };
     const travRes = await app.inject({
       method: 'POST',
       url: '/api/travellers',
+      headers: hdrs,
       payload: {
         firstName: 'Hybrid',
         lastName: 'Traveller',
@@ -61,6 +63,7 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     const tripRes = await app.inject({
       method: 'POST',
       url: '/api/trips',
+      headers: hdrs,
       payload: {
         travellerId,
         title: 'Hybrid Acceptance Disruption Trip',
@@ -74,6 +77,7 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     await app.inject({
       method: 'POST',
       url: '/api/flight-legs',
+      headers: hdrs,
       payload: {
         tripId: testTripId,
         flightNumber: 'AA100',
@@ -89,6 +93,7 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     await app.inject({
       method: 'POST',
       url: '/api/meetings',
+      headers: hdrs,
       payload: {
         tripId: testTripId,
         title: 'Executive Recovery Review',
@@ -103,6 +108,7 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     await app.inject({
       method: 'POST',
       url: '/api/hotels',
+      headers: hdrs,
       payload: {
         tripId: testTripId,
         hotelName: 'The Peninsula New York',
@@ -332,6 +338,7 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     const hist = await app.inject({
       method: 'GET',
       url: `/api/workflow/inventory/history?inventoryId=${invId}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
     });
     expect(hist.statusCode).toBe(200);
     expect(hist.json().data.length).toBeGreaterThan(0);
@@ -439,13 +446,21 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     });
     expect(goodWebhook.statusCode).toBe(202);
 
-    const secRes = await app.inject({ method: 'GET', url: '/api/workflow/security' });
+    const secRes = await app.inject({
+      method: 'GET',
+      url: '/api/workflow/security',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
     expect(secRes.statusCode).toBe(200);
     expect(secRes.json().data.blockedAttempts).toBeGreaterThanOrEqual(3);
   });
 
   it('Scenario E: Computes actual measured productivity, lead-time reduction, and audit completeness', async () => {
-    const anRes = await app.inject({ method: 'GET', url: '/api/workflow/analytics' });
+    const anRes = await app.inject({
+      method: 'GET',
+      url: '/api/workflow/analytics',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
     expect(anRes.statusCode).toBe(200);
     const data = anRes.json().data;
     expect(data.baselineInfo.measuredSampleCount).toBeGreaterThan(0);
@@ -454,7 +469,11 @@ describe('E2E: Hybrid Human-in-the-Loop + Fully Automated Agentic Workflow', () 
     expect(data.leadTimeImprovement.productivityImprovementPct).toBeGreaterThan(0);
     expect(data.leadTimeImprovement.automationRatePct).toBeGreaterThan(0);
 
-    const auditRes = await app.inject({ method: 'GET', url: `/api/workflow/audit?tripId=${testTripId}` });
+    const auditRes = await app.inject({
+      method: 'GET',
+      url: `/api/workflow/audit?tripId=${testTripId}`,
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
     expect(auditRes.statusCode).toBe(200);
     expect(auditRes.json().data.length).toBeGreaterThan(0);
     expect(auditRes.json().data[0].signatureHash).toMatch(/^[a-f0-9]{64}$/);

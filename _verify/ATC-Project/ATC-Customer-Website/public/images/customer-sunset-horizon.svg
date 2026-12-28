@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="HORIZON CRUISE FLIGHT">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#271438" />
+      <stop offset="100%" stop-color="#9D174D" />
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#F59E0B" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.08" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="480" fill="url(#bg)" />
+  <circle cx="920" cy="125" r="95" fill="#F59E0B" fill-opacity="0.14" />
+  <circle cx="920" cy="125" r="150" fill="none" stroke="#F59E0B" stroke-opacity="0.2" stroke-dasharray="6 8" />
+  <path d="M0 375 Q600 325 1200 375 L1200 480 L0 480 Z" fill="url(#glow)" />
+  <path d="M100 340 L1100 340 M280 220 L820 165 L910 140 L850 180 L760 205 Z" fill="#F59E0B" fill-opacity="0.32" stroke="#F59E0B" stroke-width="2.5" stroke-linejoin="round" />
+  <g font-family="Inter, system-ui, sans-serif" fill="#F8FAFC">
+    <text x="64" y="76" font-size="16" font-weight="600" letter-spacing="3" fill="#F59E0B">AMBIENT TRAVEL COMPANION</text>
+    <text x="64" y="112" font-size="28" font-weight="700" letter-spacing="1">HORIZON CRUISE FLIGHT</text>
+  </g>
+</svg>

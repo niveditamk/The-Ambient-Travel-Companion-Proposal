@@ -1,0 +1,47 @@
+{
+  "name": "Scenario E: Missed Connection",
+  "description": "Flight delay causes missed connection, triggering CONNECTION policy",
+  "tripId": "trip-scenario-e",
+  "legs": [
+    {
+      "id": "leg-1",
+      "flightNumber": "UA400",
+      "departureAirport": "SFO",
+      "arrivalAirport": "JFK",
+      "scheduledDeparture": 1700000000000,
+      "scheduledArrival": 1700009600000,
+      "actualArrival": 1700009630000,
+      "delayMinutes": 390,
+      "status": "DELAYED",
+      "legOrder": 0,
+      "isConnection": 0
+    },
+    {
+      "id": "leg-2",
+      "flightNumber": "UA500",
+      "departureAirport": "JFK",
+      "arrivalAirport": "MIA",
+      "scheduledDeparture": 1700009800000,
+      "scheduledArrival": 1700013400000,
+      "actualArrival": null,
+      "delayMinutes": null,
+      "status": "SCHEDULED",
+      "legOrder": 1,
+      "isConnection": 1
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meet-1",
+      "title": "Business Meeting",
+      "scheduledStart": 1700010000000,
+      "scheduledEnd": 1700013600000,
+      "importance": "HIGH",
+      "flexibility": "FLEXIBLE"
+    }
+  ],
+  "expectedPolicy": "CONNECTION",
+  "expectedAction": "CONNECTION_RECOVERY",
+  "expectedPArrive": 0.40,
+  "expectedPConnection": 0.25
+}

@@ -14,7 +14,7 @@ import {
 } from '../db/schema.js';
 import { DispatchOrchestrator } from '../orchestrators/dispatch.js';
 import { ExecutionOrchestrator } from '../orchestrators/execution.js';
-import { verifyActiveSession } from '../middleware/auth.js';
+import { assertTripOwnership, authenticateRequest, verifyActiveSession, verifyCsrfForCookieAuth } from '../middleware/auth.js';
 import { recordSecurityEvent } from '../services/security.service.js';
 import { nanoid } from 'nanoid';
 import {
@@ -62,7 +62,10 @@ export async function orchestrationRoutes(app: FastifyInstance) {
   const execution = new ExecutionOrchestrator(app.db);
 
   app.post<{ Params: { tripId: string } }>('/:tripId', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR', 'TRAVELLER']);
+    if (!user) return;
     const { tripId } = request.params;
+    if (!(await assertTripOwnership(app.db, user, tripId, reply, true))) return;
     const trip = await app.db.query.trips.findFirst({
       where: eq(trips.id, tripId),
       with: { flightLegs: true, meetings: { with: { attendees: true } } },
@@ -159,15 +162,18 @@ export async function orchestrationRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { tripId: string } }>('/approve/:tripId', async (request, reply) => {
     const { tripId } = request.params;
-    const data = approvalSchema.parse(request.body);
 
-    // Fail-closed authorization: accept EITHER authenticated DB-backed session (APPROVER / ADMIN)
+    // Fail-closed authorization BEFORE body validation: accept EITHER authenticated DB-backed session (APPROVER / ADMIN)
     // OR service-to-service x-approval-token header with an allow-listed actor.
     const bearerUser = await verifyActiveSession(request, app.db);
-    let actorName: string;
-    let actorRole: string;
+    let actorName = '';
+    let actorRole = '';
 
     if (bearerUser) {
+      const csrf = verifyCsrfForCookieAuth(request);
+      if (!csrf.ok) {
+        return reply.code(403).send({ success: false, error: csrf.reason || 'CSRF validation failed' });
+      }
       if (bearerUser.role !== 'APPROVER' && bearerUser.role !== 'ADMIN') {
         await recordSecurityEvent(app.db, {
           eventType: 'UNAUTHORIZED_APPROVAL',
@@ -176,7 +182,6 @@ export async function orchestrationRoutes(app: FastifyInstance) {
           actorRole: bearerUser.role,
           ipAddress: request.ip,
           endpoint: `/api/orchestrate/approve/${tripId}`,
-          resourceId: data.recoveryPlanId,
           blocked: true,
           details: { actorEmail: bearerUser.email },
         });
@@ -187,7 +192,11 @@ export async function orchestrationRoutes(app: FastifyInstance) {
       }
       actorName = bearerUser.name;
       actorRole = bearerUser.role;
-    } else {
+    }
+
+    const data = approvalSchema.parse(request.body);
+
+    if (!bearerUser) {
       const approvalToken = process.env.APPROVAL_SERVICE_TOKEN;
       const allowedActors = (process.env.APPROVAL_ALLOWED_ACTORS || '')
         .split(',')
@@ -256,11 +265,22 @@ export async function orchestrationRoutes(app: FastifyInstance) {
       return reply.code(404).send({ success: false, error: 'Recovery plan not found for this trip' });
     }
 
-    // Prevent duplicate approvals on already finalized plans
+    // Prevent duplicate approvals on already finalized plans or expired plans (>10 min window)
     if (plan.status !== 'PROPOSED') {
       return reply.code(409).send({
         success: false,
         error: `Recovery plan already ${plan.status}. Duplicate approval prevented.`,
+      });
+    }
+    const approvalWindowMs = Number(process.env.APPROVAL_WINDOW_MINUTES || '10') * 60_000;
+    if (plan.createdAt && Date.now() - plan.createdAt > approvalWindowMs) {
+      await app.db
+        .update(recoveryPlans)
+        .set({ status: 'EXPIRED' })
+        .where(eq(recoveryPlans.id, plan.id));
+      return reply.code(409).send({
+        success: false,
+        error: 'Recovery plan approval window (10 minutes) has expired.',
       });
     }
 
@@ -342,18 +362,47 @@ export async function orchestrationRoutes(app: FastifyInstance) {
     });
 
     if (quorumMet && selectedOption) {
+      // Backend approval enforcement immediately before execution
+      const [freshPlan] = await app.db
+        .select()
+        .from(recoveryPlans)
+        .where(eq(recoveryPlans.id, plan.id))
+        .limit(1);
+      const freshVotes = await app.db
+        .select()
+        .from(approvals)
+        .where(eq(approvals.recoveryPlanId, plan.id));
+      const freshApprovedCount = freshVotes.filter((v) => v.response === 'APPROVED').length;
+      if (!freshPlan || freshPlan.status !== 'APPROVED' || freshApprovedCount < requiredQuorum) {
+        return reply.code(403).send({
+          success: false,
+          error: 'Backend pre-execution approval gate failed: valid APPROVED status and quorum required.',
+        });
+      }
+
       const dryRun = process.env.DRY_RUN_MODE !== 'false';
+      const { executeProviderAdapter } = await import('../services/provider-adapter.service.js');
+      const providerResult = await executeProviderAdapter({
+        tripId,
+        actionType: selectedOption.type ?? 'REBOOK_FLIGHT',
+        description: selectedOption.description ?? 'Approved recovery action',
+        costUsd: 0,
+        currency: 'USD',
+        idempotencyKey: `orch-exec-${plan.id}`,
+      });
       await app.db.insert(recoveryActions).values({
         id: `ract-${nanoid(12)}`,
         recoveryPlanId: plan.id,
         type: selectedOption.type ?? 'UNKNOWN',
         description: selectedOption.description ?? 'Approved recovery action',
-        status: dryRun ? 'DRY_RUN_VALIDATED' : 'APPROVED_AWAITING_EXECUTION',
-        executedAt: dryRun ? now : null,
+        status: dryRun ? 'DRY_RUN_VALIDATED' : 'EXECUTED',
+        executedAt: now,
         result: JSON.stringify({
           dryRun,
           approvedBy: actorName,
-          quorum: `${approvedVotes}/${requiredQuorum}`,
+          quorum: `${freshApprovedCount}/${requiredQuorum}`,
+          providerConfirmation: providerResult.confirmationCode,
+          providerMode: providerResult.mode,
         }),
       });
       await app.db.update(trips).set({ status: 'RECOVERING', updatedAt: now }).where(eq(trips.id, tripId));
@@ -400,7 +449,10 @@ export async function orchestrationRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { tripId: string } }>('/approvals/:tripId', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { tripId } = request.params;
+    if (!(await assertTripOwnership(app.db, user, tripId, reply, false))) return;
     const trip = await app.db.query.trips.findFirst({ where: eq(trips.id, tripId) });
     if (!trip) return reply.code(404).send({ success: false, error: 'Trip not found' });
     const [plans, approvalHistory] = await Promise.all([
@@ -413,8 +465,11 @@ export async function orchestrationRoutes(app: FastifyInstance) {
     return reply.send({ success: true, data: { tripId, plans, approvalHistory, actions } });
   });
 
-  app.get<{ Params: { tripId: string } }>('/:tripId', async (request) => {
+  app.get<{ Params: { tripId: string } }>('/:tripId', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { tripId } = request.params;
+    if (!(await assertTripOwnership(app.db, user, tripId, reply, false))) return;
     const [latestDecision] = await app.db
       .select()
       .from(decisions)
@@ -462,6 +517,8 @@ export async function orchestrationRoutes(app: FastifyInstance) {
   });
 
   app.post('/ml/rewards', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const parsed = rewardSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ success: false, error: parsed.error.flatten() });
     return reply.send({ success: true, data: scoreNotification(parsed.data) });

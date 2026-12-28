@@ -13,7 +13,12 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json-summary', 'html'],
       reportsDirectory: './coverage',
-      include: ['packages/*/src/**/*.ts', 'apps/server/src/**/*.ts', 'apps/dashboard/src/**/*.{ts,tsx}'],
+      include: [
+        'packages/*/src/**/*.ts',
+        'apps/server/src/**/*.ts',
+        'apps/customer-portal/src/**/*.{ts,tsx}',
+        'apps/admin-portal/src/**/*.{ts,tsx}',
+      ],
       exclude: [
         '**/*.d.ts',
         '**/dist/**',

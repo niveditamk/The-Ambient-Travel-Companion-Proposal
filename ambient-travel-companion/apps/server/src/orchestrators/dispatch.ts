@@ -6,24 +6,25 @@ import {
   type MeetingImpact,
   type RiskAssessment,
 } from '@atc/shared';
+import { runAdkPipeline, type AdkPipelineInput } from '@atc/agents';
 
 /**
- * Dispatch Orchestrator — Self-contained with inline agent implementations.
+ * Dispatch Orchestrator — Powered by Google ADK (@atc/agents).
  *
- * Receives material disruption events, dispatches Time, Risk, Impact
- * and Connection agents concurrently, determines decision policy.
- *
- * Agent formulas per spec:
- *   Time Agent:       Log-normal arrival-time distribution → P(arrive by deadline)
- *   Risk Agent:       Risk multiplier 1.0–2.0
- *   Impact Agent:     Meeting importance weight 0–1
- *   Connection Agent: P(make_next_leg) based on buffer vs. required connection time
+ * Delegates Time, Risk, Impact, and Connection evaluation to the consolidated
+ * Google ADK Sequential/Parallel agent pipeline (`runAdkPipeline`), validates
+ * structured outputs, measures actual per-agent timings, handles agent errors
+ * safely, and applies explicit deterministic decision policies without silent
+ * fallback gaps.
  *
  * Decision policies:
- *   NORMAL:     P(arrive) > 0.85 AND weight < 0.5             → SILENCE
- *   WARNING:    0.60 ≤ P(arrive) ≤ 0.85 AND weight > 0.5      → HEADS_UP
- *   CRITICAL:   P(arrive) < 0.60 OR (delay > 90min AND weight > 0.7) → PROPOSE_RECOVERY
- *   CONNECTION: P(make_next_leg) < 0.30                        → CONNECTION_RECOVERY
+ *   CONNECTION: P(make_next_leg) < 0.30 OR leg CANCELLED with connection
+ *   CRITICAL:   P(arrive) < 0.60 OR (delay > 90min AND weight > 0.7) OR leg CANCELLED
+ *   WARNING:    (0.60 <= P(arrive) <= 0.85 AND weight > 0.5)
+ *               OR (0.30 <= P(make_next_leg) < 0.60)
+ *               OR (0.60 <= P(arrive) <= 0.85 AND weight <= 0.5 AND (delay >= 30 OR risk >= 1.3))
+ *               OR (P(arrive) > 0.85 AND weight >= 0.5 AND delay >= 30)
+ *   NORMAL:     Explicitly verified low-risk conditions (all other evaluated states)
  */
 
 export enum OrchestrationStatus {
@@ -80,6 +81,12 @@ export interface OrchestrationResult {
   decision: DecisionRecord;
   actions: ActionItem[];
   agentExecutions: Array<AgentExecutionContract<unknown, unknown>>;
+  adkRuntime?: {
+    runtime: string;
+    appName: string;
+    eventCount: number;
+    errors: Array<{ agentId: string; error: string }>;
+  };
 }
 
 interface FlightLegLike {
@@ -103,231 +110,135 @@ interface MeetingLike {
   scheduledEnd: number;
   importance: string;
   flexibility: string;
+  attendees?: Array<{
+    name?: string | null;
+    email?: string | null;
+    importance?: number | null;
+    isExecutive?: number | boolean | null;
+  }>;
 }
 
-// ─── Log-normal distribution helpers ─────────────────────────────────────────
+const US_AIRPORTS = new Set([
+  'JFK', 'LAX', 'SFO', 'ORD', 'ATL', 'DFW', 'DEN', 'SEA', 'MIA', 'BOS',
+  'EWR', 'IAD', 'PHX', 'MSP', 'DTW', 'FLL', 'IAH', 'CLT', 'MCO', 'LAS',
+  'PHL', 'BWI', 'SLC', 'SAN', 'TPA',
+]);
 
-/** Approximate CDF of the standard normal distribution (Abramowitz & Stegun). */
-function normalCdf(x: number): number {
-  const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741;
-  const a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
-  const sign = x < 0 ? -1 : 1;
-  const t = 1.0 / (1.0 + p * Math.abs(x));
-  const y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x / 2);
-  return 0.5 * (1.0 + sign * y);
+function normalizeImportance(raw: string | undefined): 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' {
+  const upper = (raw || 'MEDIUM').toUpperCase();
+  if (upper === 'LOW' || upper === 'MEDIUM' || upper === 'HIGH' || upper === 'CRITICAL') return upper;
+  return 'MEDIUM';
 }
 
-/** CDF of a log-normal distribution with parameters mu, sigma at value x. */
-function logNormalCdf(x: number, mu: number, sigma: number): number {
-  if (x <= 0) return 0;
-  return normalCdf((Math.log(x) - mu) / sigma);
+function normalizeFlexibility(raw: string | undefined): 'RIGID' | 'SOMEWHAT_FLEXIBLE' | 'FLEXIBLE' {
+  const upper = (raw || 'SOMEWHAT_FLEXIBLE').toUpperCase();
+  if (upper === 'RIGID' || upper === 'SOMEWHAT_FLEXIBLE' || upper === 'FLEXIBLE') return upper;
+  return 'SOMEWHAT_FLEXIBLE';
 }
 
-// ─── Inline Agent Implementations (pure deterministic — no LLM) ─────────────
-
-/**
- * TIME AGENT: Models arrival using a log-normal distribution.
- * Returns P(arrive by deadline) based on estimated travel components.
- */
-function runTimeAgent(leg: FlightLegLike, meeting: MeetingLike | null): TimeOutput {
-  const delay = leg.delayMinutes ?? 0;
-  const scheduledArrival = leg.scheduledArrival;
-  const estimatedArrivalMs = scheduledArrival + delay * 60_000;
-
-  // Terminal clearance: domestic 15 min, international 40 min
-  const usAirports = new Set(['JFK', 'LAX', 'SFO', 'ORD', 'ATL', 'DFW', 'DEN', 'SEA', 'MIA', 'BOS',
-    'EWR', 'IAD', 'PHX', 'MSP', 'DTW', 'FLL', 'IAH', 'CLT', 'MCO', 'LAS', 'PHL', 'BWI', 'SLC', 'SAN', 'TPA']);
-  const isDomestic = usAirports.has(leg.departureAirport) && usAirports.has(leg.arrivalAirport);
-  const terminalMin = isDomestic ? 15 : 40;
-
-  // Traffic estimate based on time of day
-  const arrHour = new Date(estimatedArrivalMs).getHours();
-  const trafficMin = (arrHour >= 7 && arrHour <= 9) ? 25 :
-    (arrHour >= 16 && arrHour <= 19) ? 30 : 12;
-
-  const rideWait = 10;
-  const totalGroundMin = terminalMin + trafficMin + rideWait;
-
-  // Total estimated travel time in minutes from now
-  const estimatedTotalMin = Math.max(1, (estimatedArrivalMs - Date.now()) / 60_000 + totalGroundMin);
-
-  // Log-normal parameters: median = estimatedTotalMin, spread based on delay uncertainty
-  const sigma = 0.15 + delay * 0.002; // Higher delay → more uncertainty
-  const mu = Math.log(estimatedTotalMin);
-
-  // Meeting deadline in minutes from now
-  const deadlineMs = meeting ? meeting.scheduledStart : Date.now() + 4 * 3600_000;
-  const deadlineMin = Math.max(1, (deadlineMs - Date.now()) / 60_000);
-
-  // P(arrive by deadline) = P(travel_time <= deadlineMin)
-  const pArrive = Math.min(1, Math.max(0, logNormalCdf(deadlineMin, mu, sigma)));
-
-  // Percentile arrival times
-  const medianMin = Math.exp(mu);
-  const p10Min = Math.exp(mu - 1.28 * sigma);
-  const p90Min = Math.exp(mu + 1.28 * sigma);
-
-  const toIso = (minFromNow: number) => new Date(Date.now() + minFromNow * 60_000).toISOString();
-
-  return {
-    pArriveByDeadline: Number(pArrive.toFixed(4)),
-    medianArrival: toIso(medianMin),
-    p10Arrival: toIso(p10Min),
-    p90Arrival: toIso(p90Min),
-    confidence: delay > 60 ? 0.65 : delay > 30 ? 0.75 : 0.90,
-    rationale: `Log-normal model: μ=${mu.toFixed(2)}, σ=${sigma.toFixed(3)}, ` +
-      `deadline=${deadlineMin.toFixed(0)}min, P(arrive)=${(pArrive * 100).toFixed(1)}%, ` +
-      `delay=${delay}min, ground=${totalGroundMin}min`,
-  };
+export interface PolicyEvaluationOutcome {
+  policy: DecisionPolicy;
+  conditionMatched: string;
 }
 
 /**
- * RISK AGENT: Computes a risk multiplier between 1.0 and 2.0.
- * Factors: weather, delay trend, airport congestion, current delay.
+ * Evaluates all policy conditions explicitly so no combination of
+ * probabilities, delays, or cancellations silently falls through to NORMAL.
  */
-function runRiskAgent(delayMinutes: number, _weather: string): RiskOutput {
-  const factors: RiskOutput['riskFactors'] = [];
-  let multiplier = 1.0;
+export function evaluateDecisionPolicyExplicit(params: {
+  pArrive: number;
+  meetingWeight: number;
+  delayMinutes: number;
+  pMakeNextLeg: number;
+  riskMultiplier: number;
+  hasCancelledLeg: boolean;
+  hasConnectionLeg: boolean;
+}): PolicyEvaluationOutcome {
+  const { pArrive, meetingWeight, delayMinutes, pMakeNextLeg, riskMultiplier, hasCancelledLeg, hasConnectionLeg } = params;
 
-  // Delay-based risk
-  if (delayMinutes > 120) {
-    multiplier += 0.4;
-    factors.push({ factor: 'severe_delay', severity: 1.8, description: 'Delay exceeds 120 minutes.' });
-  } else if (delayMinutes > 60) {
-    multiplier += 0.25;
-    factors.push({ factor: 'significant_delay', severity: 1.5, description: 'Delay exceeds 60 minutes.' });
-  } else if (delayMinutes > 30) {
-    multiplier += 0.1;
-    factors.push({ factor: 'moderate_delay', severity: 1.2, description: 'Delay exceeds 30 minutes.' });
-  }
-
-  // Time-of-day risk (evening flights have more cascading delays)
-  const hour = new Date().getHours();
-  if (hour >= 18 || hour <= 5) {
-    multiplier += 0.15;
-    factors.push({ factor: 'late_operations', severity: 1.15, description: 'Late operations have higher cascading-delay risk.' });
-  }
-
-  // Weekend risk reduction
-  const dow = new Date().getDay();
-  if (dow === 0 || dow === 6) {
-    multiplier -= 0.05;
-    factors.push({ factor: 'weekend_lower_traffic', severity: 1, description: 'Weekend traffic moderates operational risk.' });
-  }
-
-  // Clamp to [1.0, 2.0]
-  multiplier = Math.min(2.0, Math.max(1.0, multiplier));
-
-  if (factors.length === 0) {
-    factors.push({ factor: 'no_elevated_risk', severity: 1, description: 'No elevated risk factor was detected.' });
-  }
-
-  return {
-    delayMultiplier: Number(multiplier.toFixed(4)),
-    riskFactors: factors,
-    confidence: delayMinutes > 60 ? 0.70 : 0.85,
-    rationale: `Risk multiplier ${multiplier.toFixed(2)} based on ${factors.map((factor) => factor.factor).join(', ')}`,
-  };
-}
-
-/**
- * IMPACT AGENT: Computes meeting importance weight between 0 and 1.
- * Based on importance level, flexibility, attendee seniority.
- */
-function runImpactAgent(meeting: MeetingLike | null): ImpactOutput {
-  if (!meeting) {
+  if (hasCancelledLeg && hasConnectionLeg) {
     return {
-      meetingWeight: 0.1,
-      attendeeList: [],
-      cancellationFlexibility: 'NO_MEETING',
-      rationale: 'No upcoming meeting — minimal impact weight assigned',
+      policy: DecisionPolicy.CONNECTION,
+      conditionMatched: 'CANCELLED_LEG_WITH_CONNECTION',
+    };
+  }
+  if (pMakeNextLeg < DECISION_THRESHOLDS.CONNECTION_P_THRESHOLD) {
+    return {
+      policy: DecisionPolicy.CONNECTION,
+      conditionMatched: `P(make_next_leg)=${pMakeNextLeg.toFixed(2)} < ${DECISION_THRESHOLDS.CONNECTION_P_THRESHOLD}`,
+    };
+  }
+  if (hasCancelledLeg) {
+    return {
+      policy: DecisionPolicy.CRITICAL,
+      conditionMatched: 'CANCELLED_FLIGHT_LEG',
+    };
+  }
+  if (pArrive < DECISION_THRESHOLDS.CRITICAL_P_THRESHOLD) {
+    return {
+      policy: DecisionPolicy.CRITICAL,
+      conditionMatched: `P(arrive)=${pArrive.toFixed(2)} < ${DECISION_THRESHOLDS.CRITICAL_P_THRESHOLD}`,
+    };
+  }
+  if (
+    delayMinutes > DECISION_THRESHOLDS.CRITICAL_DELAY_MINUTES &&
+    meetingWeight > DECISION_THRESHOLDS.CRITICAL_WEIGHT_THRESHOLD
+  ) {
+    return {
+      policy: DecisionPolicy.CRITICAL,
+      conditionMatched: `delay=${delayMinutes}m > ${DECISION_THRESHOLDS.CRITICAL_DELAY_MINUTES}m AND weight=${meetingWeight.toFixed(2)} > ${DECISION_THRESHOLDS.CRITICAL_WEIGHT_THRESHOLD}`,
+    };
+  }
+  if (
+    pArrive >= DECISION_THRESHOLDS.WARNING_P_LOW &&
+    pArrive <= DECISION_THRESHOLDS.WARNING_P_HIGH &&
+    meetingWeight > DECISION_THRESHOLDS.WARNING_WEIGHT_THRESHOLD
+  ) {
+    return {
+      policy: DecisionPolicy.WARNING,
+      conditionMatched: `0.60 <= P(arrive)=${pArrive.toFixed(2)} <= 0.85 AND weight=${meetingWeight.toFixed(2)} > 0.50`,
+    };
+  }
+  // Explicitly handle previously uncovered boundary/moderate-risk regions
+  if (hasConnectionLeg && pMakeNextLeg >= DECISION_THRESHOLDS.CONNECTION_P_THRESHOLD && pMakeNextLeg < 0.60) {
+    return {
+      policy: DecisionPolicy.WARNING,
+      conditionMatched: `MARGINAL_CONNECTION_BUFFER: 0.30 <= P(make_next_leg)=${pMakeNextLeg.toFixed(2)} < 0.60`,
+    };
+  }
+  if (
+    pArrive >= DECISION_THRESHOLDS.WARNING_P_LOW &&
+    pArrive <= DECISION_THRESHOLDS.WARNING_P_HIGH &&
+    meetingWeight <= DECISION_THRESHOLDS.WARNING_WEIGHT_THRESHOLD
+  ) {
+    if (delayMinutes >= 30 || riskMultiplier >= 1.3) {
+      return {
+        policy: DecisionPolicy.WARNING,
+        conditionMatched: `MODERATE_ARRIVAL_RISK_LOW_WEIGHT: 0.60 <= P(arrive)=${pArrive.toFixed(2)} <= 0.85 with delay=${delayMinutes}m, risk=${riskMultiplier.toFixed(2)}`,
+      };
+    }
+    return {
+      policy: DecisionPolicy.NORMAL,
+      conditionMatched: `MODERATE_ARRIVAL_LOW_WEIGHT_LOW_DELAY: weight=${meetingWeight.toFixed(2)} <= 0.50, delay=${delayMinutes}m < 30m`,
+    };
+  }
+  if (pArrive > DECISION_THRESHOLDS.WARNING_P_HIGH && meetingWeight >= DECISION_THRESHOLDS.WARNING_WEIGHT_THRESHOLD) {
+    if (delayMinutes >= 45 || riskMultiplier >= 1.4) {
+      return {
+        policy: DecisionPolicy.WARNING,
+        conditionMatched: `HIGH_IMPACT_MEETING_WITH_ELEVATED_DELAY: weight=${meetingWeight.toFixed(2)} >= 0.50, delay=${delayMinutes}m`,
+      };
+    }
+    return {
+      policy: DecisionPolicy.NORMAL,
+      conditionMatched: `HIGH_ARRIVAL_CERTAINTY_HIGH_MEETING_LOW_DELAY: P(arrive)=${pArrive.toFixed(2)} > 0.85, delay=${delayMinutes}m`,
     };
   }
 
-  // Base weight from importance level
-  const importanceWeights: Record<string, number> = {
-    'CRITICAL': 0.95,
-    'HIGH': 0.80,
-    'MEDIUM': 0.55,
-    'LOW': 0.25,
-  };
-  let weight = importanceWeights[meeting.importance] ?? 0.4;
-
-  // Flexibility adjustment
-  if (meeting.flexibility === 'RIGID') weight = Math.min(1.0, weight + 0.1);
-  else if (meeting.flexibility === 'FLEXIBLE') weight = Math.max(0, weight - 0.15);
-
-  // Time proximity boost: meetings within 3 hours get +0.1
-  const hoursUntil = (meeting.scheduledStart - Date.now()) / 3_600_000;
-  if (hoursUntil < 3 && hoursUntil > 0) weight = Math.min(1.0, weight + 0.1);
-
-  weight = Math.min(1.0, Math.max(0, weight));
-
   return {
-    meetingWeight: Number(weight.toFixed(4)),
-    attendeeList: [],
-    cancellationFlexibility: meeting.flexibility || 'UNKNOWN',
-    rationale: `Meeting "${meeting.title}" importance=${meeting.importance}, ` +
-      `flexibility=${meeting.flexibility}, weight=${(weight * 100).toFixed(1)}%`,
+    policy: DecisionPolicy.NORMAL,
+    conditionMatched: `LOW_RISK_NOMINAL: P(arrive)=${pArrive.toFixed(2)} > 0.85, weight=${meetingWeight.toFixed(2)} < 0.50`,
   };
-}
-
-/**
- * CONNECTION AGENT: Calculates P(make_next_leg) based on:
- * - Arrival time distribution at connection airport
- * - Minimum connection time
- * - Boarding cutoff
- */
-function runConnectionAgent(
-  arrivalMs: number,
-  delayMinutes: number,
-  nextDepartureMs: number,
-  _minConnectionMinutes: number,
-): ConnectionOutput {
-  // Buffer = time between estimated arrival and next departure
-  const estimatedArrivalMs = arrivalMs + delayMinutes * 60_000;
-  const bufferMinutes = (nextDepartureMs - estimatedArrivalMs) / 60_000;
-
-  // Required time: terminal transfer + boarding cutoff
-  const transferMinutes = 10;
-  const boardingCutoff = 15;
-  const requiredMinutes = transferMinutes + boardingCutoff;
-
-  // Log-normal model for connection probability
-  const sigma = 0.2 + delayMinutes * 0.003;
-  const mu = Math.log(Math.max(1, requiredMinutes));
-  const pMake = bufferMinutes <= 0 ? 0 : logNormalCdf(bufferMinutes, mu, sigma);
-
-  const connectionRisk = pMake < 0.30 ? 'CRITICAL' :
-    pMake < 0.60 ? 'HIGH' :
-      pMake < 0.85 ? 'MODERATE' : 'LOW';
-
-  const recommendation = pMake < 0.30 ? 'REBOOK_IMMEDIATELY' :
-    pMake < 0.60 ? 'PREPARE_ALTERNATIVES' :
-      pMake < 0.85 ? 'MONITOR_CLOSELY' : 'PROCEED_AS_PLANNED';
-
-  return {
-    pMakeNextLeg: Number(Math.min(1, Math.max(0, pMake)).toFixed(4)),
-    connectionRisk,
-    requiredBufferMinutes: requiredMinutes,
-    recommendation,
-    rationale: `Buffer=${bufferMinutes.toFixed(0)}min, required=${requiredMinutes}min, ` +
-      `P(make)=${(pMake * 100).toFixed(1)}%, delay=${delayMinutes}min`,
-  };
-}
-
-// ─── Decision policy helpers ─────────────────────────────────────────────────
-
-function determinePolicy(
-  pArrive: number,
-  meetingWeight: number,
-  delayMin: number,
-  pMakeNextLeg: number,
-): DecisionPolicy {
-  if (pMakeNextLeg < DECISION_THRESHOLDS.CONNECTION_P_THRESHOLD) return DecisionPolicy.CONNECTION;
-  if (pArrive < DECISION_THRESHOLDS.CRITICAL_P_THRESHOLD || (delayMin > DECISION_THRESHOLDS.CRITICAL_DELAY_MINUTES && meetingWeight > DECISION_THRESHOLDS.CRITICAL_WEIGHT_THRESHOLD)) return DecisionPolicy.CRITICAL;
-  if (pArrive >= DECISION_THRESHOLDS.WARNING_P_LOW && pArrive <= DECISION_THRESHOLDS.WARNING_P_HIGH && meetingWeight > DECISION_THRESHOLDS.WARNING_WEIGHT_THRESHOLD) return DecisionPolicy.WARNING;
-  return DecisionPolicy.NORMAL;
 }
 
 function policyToStatus(p: DecisionPolicy): OrchestrationStatus {
@@ -342,6 +253,7 @@ function policyToStatus(p: DecisionPolicy): OrchestrationStatus {
 function buildDecision(
   tripId: string,
   policy: DecisionPolicy,
+  conditionMatched: string,
   pArrive: number,
   meetingWeight: number,
   delayMin: number,
@@ -364,13 +276,13 @@ function buildDecision(
     delayMinutes: delayMin,
     riskMultiplier: riskMul,
     pMakeNextLeg: pMake,
-    rationale: `Policy ${policy}: P(arrive)=${(pArrive * 100).toFixed(1)}%, ` +
-      `weight=${(meetingWeight * 100).toFixed(1)}%, delay=${delayMin}min`,
+    rationale: `Policy ${policy} (${conditionMatched}): P(arrive)=${(pArrive * 100).toFixed(1)}%, ` +
+      `weight=${(meetingWeight * 100).toFixed(1)}%, delay=${delayMin}min, P(conn)=${(pMake * 100).toFixed(1)}%`,
     createdAt: Date.now(),
   };
 }
 
-function buildActions(policy: DecisionPolicy, _decision: DecisionRecord): ActionItem[] {
+function buildActions(policy: DecisionPolicy): ActionItem[] {
   switch (policy) {
     case DecisionPolicy.NORMAL:
       return [{ type: 'log_and_continue', description: 'Log and continue monitoring', authorized: true }];
@@ -393,40 +305,83 @@ function getNextMeeting(meetings: MeetingLike[]): MeetingLike | undefined {
   const now = Date.now();
   return meetings
     .filter((m) => m.scheduledStart > now)
-    .sort((a, b) => a.scheduledStart - b.scheduledStart)[0];
+    .sort((a, b) => a.scheduledStart - b.scheduledStart)[0] ?? meetings[0];
 }
 
 // ─── Orchestrator Class ──────────────────────────────────────────────────────
 
 export class DispatchOrchestrator {
   /**
-   * Main orchestration entry point.
-   * Runs Time, Risk, Impact, Connection agents concurrently.
+   * Main orchestration entry point backed by Google ADK (@atc/agents).
    */
   async orchestrate(
     tripId: string,
     legs: FlightLegLike[],
     meetingsArr: MeetingLike[],
   ): Promise<OrchestrationResult> {
-    const outgoing = legs.find((l) => l.legOrder === 0) ?? legs[0];
-    const connectionLegs = legs.filter((l) => (l.isConnection ?? 0) === 1);
+    const sortedLegs = [...legs].sort((a, b) => a.legOrder - b.legOrder);
+    const outgoing = sortedLegs.find((l) => l.legOrder === 0) ?? sortedLegs[0];
+    const connectionLegs = sortedLegs.filter((l) => (l.isConnection ?? 0) === 1 || l.legOrder > 0);
     const nextMeeting = getNextMeeting(meetingsArr) ?? null;
     const delay = outgoing?.delayMinutes ?? 0;
+    const hasCancelledLeg = sortedLegs.some((l) => (l.status || '').toUpperCase() === 'CANCELLED');
 
-    // Run agents concurrently
-    const [timeOut, riskOut, impactOut, connOut] = await Promise.all([
-      Promise.resolve(runTimeAgent(outgoing!, nextMeeting)),
-      Promise.resolve(runRiskAgent(delay, 'clear')),
-      Promise.resolve(runImpactAgent(nextMeeting)),
-      connectionLegs.length > 0
-        ? Promise.resolve(runConnectionAgent(
-            outgoing!.scheduledArrival,
-            delay,
-            connectionLegs[0]!.scheduledDeparture,
-            45,
-          ))
-        : Promise.resolve(undefined as ConnectionOutput | undefined),
-    ]);
+    const now = Date.now();
+    const scheduledArrival = outgoing?.scheduledArrival ?? now + 2 * 3600_000;
+    const estimatedArrivalMs = scheduledArrival + delay * 60_000;
+    const remainingFlightMinutes = Math.max(0, (estimatedArrivalMs - now) / 60_000);
+
+    const isDomestic = outgoing
+      ? US_AIRPORTS.has(outgoing.departureAirport) && US_AIRPORTS.has(outgoing.arrivalAirport)
+      : true;
+    const arrHour = new Date(estimatedArrivalMs).getHours();
+    const trafficMinutes =
+      arrHour >= 7 && arrHour <= 9 ? 25 : arrHour >= 16 && arrHour <= 19 ? 30 : 12;
+
+    const meetingDeadlineMs = nextMeeting ? nextMeeting.scheduledStart : now + 4 * 3600_000;
+    const meetingLeadTimeMinutes = Math.max(0, Math.round((meetingDeadlineMs - now) / 60_000));
+
+    const attendeeList = (nextMeeting?.attendees ?? [])
+      .filter((a) => Boolean(a.name))
+      .map((a) => ({
+        name: String(a.name || 'Attendee'),
+        email: String(a.email || 'attendee@acme.com'),
+        importance: typeof a.importance === 'number' ? Math.min(1, Math.max(0, a.importance)) : 0.7,
+        isExecutive: Boolean(a.isExecutive),
+      }));
+
+    const firstConnection = connectionLegs[0];
+    const adkInput: AdkPipelineInput = {
+      tripId,
+      estimatedArrival: new Date(estimatedArrivalMs).toISOString(),
+      remainingFlightMinutes,
+      terminalClearanceMinutes: isDomestic ? 15 : 40,
+      rideWaitMinutes: 10,
+      trafficMinutes,
+      meetingDeadline: new Date(meetingDeadlineMs).toISOString(),
+      isDomestic,
+      weatherConditions: delay > 90 ? 'storm' : delay > 30 ? 'rain' : 'clear',
+      delayTrend: delay > 60 ? 'worsening' : 'stable',
+      airportCongestion: arrHour >= 16 && arrHour <= 19 ? 'high' : 'low',
+      currentDelayMinutes: Math.max(0, delay),
+      meetingImportance: normalizeImportance(nextMeeting?.importance),
+      meetingFlexibility: normalizeFlexibility(nextMeeting?.flexibility),
+      attendeeList,
+      meetingLeadTimeMinutes,
+      hasConnection: Boolean(firstConnection),
+      airportMinConnectionTime: isDomestic ? 45 : 75,
+      terminalTransferMinutes: 10,
+      boardingCutoffMinutes: 15,
+      nextDepartureTime: firstConnection ? new Date(firstConnection.scheduledDeparture).toISOString() : undefined,
+      requiresImmigration: !isDomestic,
+    };
+
+    const adkResult = await runAdkPipeline(adkInput);
+
+    const timeOut = adkResult.timeResult;
+    const riskOut = adkResult.riskResult;
+    const impactOut = adkResult.impactResult;
+    const connOut = adkResult.connectionResult;
 
     const agentResults: AgentResults = {
       timeOutput: timeOut,
@@ -435,24 +390,98 @@ export class DispatchOrchestrator {
       connectionOutput: connOut,
     };
 
-    const pArrive = timeOut.pArriveByDeadline;
+    const pArrive = hasCancelledLeg ? 0 : timeOut.pArriveByDeadline;
     const meetingWeight = impactOut.meetingWeight;
-    const pMakeNextLeg = connOut?.pMakeNextLeg ?? 1.0;
+    const pMakeNextLeg = hasCancelledLeg && firstConnection ? 0 : (connOut?.pMakeNextLeg ?? 1.0);
 
-    const policy = determinePolicy(pArrive, meetingWeight, delay, pMakeNextLeg);
-    const status = policyToStatus(policy);
-    const decision = buildDecision(tripId, policy, pArrive, meetingWeight, delay, riskOut.delayMultiplier, pMakeNextLeg);
-    const actions = buildActions(policy, decision);
-    const timestamp = new Date().toISOString();
+    const policyOutcome = evaluateDecisionPolicyExplicit({
+      pArrive,
+      meetingWeight,
+      delayMinutes: delay,
+      pMakeNextLeg,
+      riskMultiplier: riskOut.delayMultiplier,
+      hasCancelledLeg,
+      hasConnectionLeg: Boolean(firstConnection),
+    });
+
+    const status = policyToStatus(policyOutcome.policy);
+    const decision = buildDecision(
+      tripId,
+      policyOutcome.policy,
+      policyOutcome.conditionMatched,
+      pArrive,
+      meetingWeight,
+      delay,
+      riskOut.delayMultiplier,
+      pMakeNextLeg,
+    );
+    const actions = buildActions(policyOutcome.policy);
+
+    const telemetryByAgent = new Map(adkResult.telemetry.map((t) => [t.agentId, t]));
+    const toAgentError = (msg: string | undefined) =>
+      msg ? { code: 'EXECUTION_ERROR' as const, message: msg, retryable: false } : undefined;
     const agentExecutions: Array<AgentExecutionContract<unknown, unknown>> = [
-      { agentId: 'time', agentName: 'Time Agent', input: { tripId }, output: timeOut, executionStatus: 'COMPLETED', confidence: timeOut.confidence, executionDuration: 0, timestamp },
-      { agentId: 'risk', agentName: 'Risk Agent', input: { delay }, output: riskOut, executionStatus: 'COMPLETED', confidence: riskOut.confidence, executionDuration: 0, timestamp },
-      { agentId: 'impact', agentName: 'Impact Agent', input: { meetingId: nextMeeting?.id ?? null }, output: impactOut, executionStatus: 'COMPLETED', executionDuration: 0, timestamp },
+      {
+        agentId: 'time',
+        agentName: 'Time Agent',
+        input: { tripId, remainingFlightMinutes },
+        output: timeOut,
+        executionStatus: telemetryByAgent.get('time')?.status === 'FAILED' ? 'FAILED' : 'COMPLETED',
+        confidence: timeOut.confidence,
+        executionDuration: telemetryByAgent.get('time')?.durationMs ?? 1,
+        timestamp: telemetryByAgent.get('time')?.timestamp ?? new Date().toISOString(),
+        ...(telemetryByAgent.get('time')?.error ? { error: toAgentError(telemetryByAgent.get('time')!.error) } : {}),
+      },
+      {
+        agentId: 'risk',
+        agentName: 'Risk Agent',
+        input: { delay },
+        output: riskOut,
+        executionStatus: telemetryByAgent.get('risk')?.status === 'FAILED' ? 'FAILED' : 'COMPLETED',
+        confidence: riskOut.confidence,
+        executionDuration: telemetryByAgent.get('risk')?.durationMs ?? 1,
+        timestamp: telemetryByAgent.get('risk')?.timestamp ?? new Date().toISOString(),
+        ...(telemetryByAgent.get('risk')?.error ? { error: toAgentError(telemetryByAgent.get('risk')!.error) } : {}),
+      },
+      {
+        agentId: 'impact',
+        agentName: 'Impact Agent',
+        input: { meetingId: nextMeeting?.id ?? null },
+        output: impactOut,
+        executionStatus: telemetryByAgent.get('impact')?.status === 'FAILED' ? 'FAILED' : 'COMPLETED',
+        executionDuration: telemetryByAgent.get('impact')?.durationMs ?? 1,
+        timestamp: telemetryByAgent.get('impact')?.timestamp ?? new Date().toISOString(),
+        ...(telemetryByAgent.get('impact')?.error ? { error: toAgentError(telemetryByAgent.get('impact')!.error) } : {}),
+      },
     ];
     if (connOut) {
-      agentExecutions.push({ agentId: 'connection', agentName: 'Connection Agent', input: { tripId }, output: connOut, executionStatus: 'COMPLETED', executionDuration: 0, timestamp });
+      agentExecutions.push({
+        agentId: 'connection',
+        agentName: 'Connection Agent',
+        input: { tripId, nextDepartureTime: adkInput.nextDepartureTime },
+        output: connOut,
+        executionStatus: telemetryByAgent.get('connection')?.status === 'FAILED' ? 'FAILED' : 'COMPLETED',
+        executionDuration: telemetryByAgent.get('connection')?.durationMs ?? 1,
+        timestamp: telemetryByAgent.get('connection')?.timestamp ?? new Date().toISOString(),
+        ...(telemetryByAgent.get('connection')?.error
+          ? { error: toAgentError(telemetryByAgent.get('connection')!.error) }
+          : {}),
+      });
     }
 
-    return { policy, status, agentResults, decision, actions, agentExecutions };
+    return {
+      policy: policyOutcome.policy,
+      status,
+      agentResults,
+      decision,
+      actions,
+      agentExecutions,
+      adkRuntime: {
+        runtime: adkResult.runtime,
+        appName: adkResult.adkAppName,
+        eventCount: adkResult.adkEventCount,
+        errors: adkResult.errors,
+      },
+    };
   }
 }

@@ -1,0 +1,27 @@
+{
+  "terminal.integrated.defaultProfile.windows": "PowerShell (Clean)",
+  "terminal.integrated.profiles.windows": {
+    "PowerShell (Clean)": {
+      "source": "PowerShell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass"]
+    },
+    "Command Prompt": {
+      "path": "${env:windir}\\System32\\cmd.exe"
+    }
+  },
+  "python.defaultInterpreterPath": "${workspaceFolder}/ATC-Backend/ml-service/.venv/Scripts/python.exe",
+  "python.terminal.activateEnvironment": false,
+  "editor.formatOnSave": true,
+  "typescript.tsdk": "ATC-Backend/node_modules/typescript/lib",
+  "files.exclude": {
+    "**/node_modules": true,
+    "**/.venv": true,
+    "**/__pycache__": true,
+    "**/.pytest_cache": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/.venv": true,
+    "**/dist": true
+  }
+}

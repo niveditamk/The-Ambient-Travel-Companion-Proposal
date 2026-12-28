@@ -133,8 +133,23 @@ export interface ConstraintViolation {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export function computeCprFormula(unaffectedRetained: number, totalUnaffected: number): number {
-  if (totalUnaffected <= 0) return 100;
-  return Number(((unaffectedRetained / totalUnaffected) * 100).toFixed(2));
+  if (!Number.isFinite(unaffectedRetained) || !Number.isFinite(totalUnaffected)) {
+    throw new Error('Invalid CPR counts: values must be finite numbers');
+  }
+  if (!Number.isInteger(unaffectedRetained) || !Number.isInteger(totalUnaffected)) {
+    throw new Error('Invalid CPR counts: values must be integers');
+  }
+  if (unaffectedRetained < 0 || totalUnaffected < 0) {
+    throw new Error('Invalid CPR counts: counts cannot be negative');
+  }
+  if (unaffectedRetained > totalUnaffected) {
+    throw new Error(
+      `Invalid CPR counts: unaffectedRetained (${unaffectedRetained}) cannot exceed totalUnaffected (${totalUnaffected})`,
+    );
+  }
+  if (totalUnaffected === 0) return 100;
+  const pct = Number(((unaffectedRetained / totalUnaffected) * 100).toFixed(2));
+  return Math.min(100, Math.max(0, pct));
 }
 
 export async function freezeItineraryBaseline(
@@ -238,7 +253,12 @@ export async function freezeItineraryBaseline(
   for (const c of commitments) {
     const logicalId = c.id || `cmt-${nanoid(10)}`;
     const uniqueRowId = `${baselineId}::${logicalId}`;
-    const mergedMeta = { ...(c.metadata ?? {}), logicalCommitmentId: logicalId, origin: c.origin ?? c.metadata?.origin };
+    const mergedMeta = {
+      ...(c.metadata ?? {}),
+      logicalCommitmentId: logicalId,
+      origin: c.origin ?? c.metadata?.origin ?? null,
+      destination: c.destination ?? c.metadata?.destination ?? null,
+    };
     await db.insert(itineraryCommitments).values({
       id: uniqueRowId,
       baselineId,
@@ -329,15 +349,46 @@ export async function evaluateCommitmentPreservation(
       stateByCommitment.get(orig.externalRefId) ||
       stateByCommitment.get(logicalId);
 
-    const recoveredStatus = rec?.status ?? 'PRESERVED';
-    const timeChanged =
-      rec?.startAt !== undefined && rec.startAt !== orig.startAt ||
-      rec?.endAt !== undefined && rec.endAt !== orig.endAt;
-    const locationChanged =
-      (rec?.origin !== undefined && rec.origin !== null && rec.origin !== origMeta.origin) ||
-      (rec?.location !== undefined && rec.location !== orig.location);
+    const missingRecord = !rec;
+    const origOrigin = typeof origMeta.origin === 'string' ? origMeta.origin : null;
+    const origDestination = typeof origMeta.destination === 'string' ? origMeta.destination : null;
 
-    const wasChanged = recoveredStatus !== 'PRESERVED' || timeChanged || locationChanged;
+    const identityChanged = Boolean(rec?.externalRefId && rec.externalRefId !== orig.externalRefId);
+    const timeChanged = Boolean(
+      (rec?.startAt !== undefined && rec.startAt !== orig.startAt) ||
+        (rec?.endAt !== undefined && rec.endAt !== orig.endAt),
+    );
+    const locationChanged = Boolean(
+      (rec?.origin !== undefined && rec.origin !== origOrigin) ||
+        (rec?.destination !== undefined && rec.destination !== origDestination) ||
+        (rec?.location !== undefined && rec.location !== orig.location),
+    );
+    const costChanged = Boolean(
+      rec?.costUsd !== undefined && Math.abs(rec.costUsd - (orig.costUsd ?? 0)) > 0.01,
+    );
+    const detailKeys = [
+      'flightNumber',
+      'airline',
+      'cabin',
+      'lateCheckInAllowed',
+      'lateCheckInCutoff',
+      'flexibility',
+      'providerRef',
+    ] as const;
+    const detailsChanged = Boolean(
+      rec?.metadata &&
+        detailKeys.some(
+          (k) => rec.metadata![k] !== undefined && rec.metadata![k] !== origMeta[k],
+        ),
+    );
+
+    const fieldModified = identityChanged || timeChanged || locationChanged || costChanged || detailsChanged;
+    const recoveredStatus = missingRecord
+      ? 'MISSING'
+      : rec.status === 'PRESERVED' && fieldModified
+      ? 'MODIFIED'
+      : rec.status;
+    const wasChanged = missingRecord || recoveredStatus !== 'PRESERVED' || fieldModified;
     const unnecessary = !isDisrupted && wasChanged;
 
     if (!isDisrupted) {
@@ -351,7 +402,9 @@ export async function evaluateCommitmentPreservation(
 
     const reason =
       rec?.reason ||
-      (isDisrupted
+      (missingRecord
+        ? 'Missing commitment record in recovered itinerary; cannot assume preservation'
+        : isDisrupted
         ? 'Modified due to direct disruption impact'
         : unnecessary
         ? 'Unnecessary modification detected on unaffected commitment'
@@ -453,8 +506,23 @@ const US_AIRPORTS = new Set([
 ]);
 
 export function computeCfsFormula(feasibleWithoutHumanCorrectionCount: number, totalEvaluated: number): number {
-  if (totalEvaluated <= 0) return 0;
-  return Number(((feasibleWithoutHumanCorrectionCount / totalEvaluated) * 100).toFixed(2));
+  if (!Number.isFinite(feasibleWithoutHumanCorrectionCount) || !Number.isFinite(totalEvaluated)) {
+    throw new Error('Invalid CFS counts: values must be finite numbers');
+  }
+  if (!Number.isInteger(feasibleWithoutHumanCorrectionCount) || !Number.isInteger(totalEvaluated)) {
+    throw new Error('Invalid CFS counts: values must be integers');
+  }
+  if (feasibleWithoutHumanCorrectionCount < 0 || totalEvaluated < 0) {
+    throw new Error('Invalid CFS counts: counts cannot be negative');
+  }
+  if (feasibleWithoutHumanCorrectionCount > totalEvaluated) {
+    throw new Error(
+      `Invalid CFS counts: feasibleWithoutHumanCorrectionCount (${feasibleWithoutHumanCorrectionCount}) cannot exceed totalEvaluated (${totalEvaluated})`,
+    );
+  }
+  if (totalEvaluated === 0) return 0;
+  const pct = Number(((feasibleWithoutHumanCorrectionCount / totalEvaluated) * 100).toFixed(2));
+  return Math.min(100, Math.max(0, pct));
 }
 
 export function validateCandidateConstraintsPure(
@@ -634,7 +702,7 @@ export function validateCandidateConstraintsPure(
     }
   }
 
-  // 4: Hotel operating hours & check-in cutoff
+  // 4: Hotel operating hours & check-in cutoff (accounting for airport-to-hotel transfer)
   for (const hotel of itinerary.hotels) {
     const orderOk = hotel.checkOut > hotel.checkIn;
     const cutoff =
@@ -642,7 +710,8 @@ export function validateCandidateConstraintsPure(
       constraints.hotelOperatingHours?.checkInCutoffAt ??
       hotel.checkIn + 6 * 3600_000;
     const lateAllowed = hotel.lateCheckInAllowed || (constraints.hotelOperatingHours?.lateCheckInAllowed ?? false);
-    const arrivalWithinHours = finalArrival === 0 || lateAllowed || finalArrival <= cutoff;
+    const hotelArrival = finalArrival > 0 ? finalArrival + transferMin * 60_000 : 0;
+    const arrivalWithinHours = finalArrival === 0 || lateAllowed || hotelArrival <= cutoff;
 
     checks.push({
       rule: `HOTEL_OPERATING_HOURS:${hotel.hotelName}`,
@@ -650,20 +719,25 @@ export function validateCandidateConstraintsPure(
       severity: 'HARD',
       detail: arrivalWithinHours
         ? `Check-in covered (lateAllowed=${lateAllowed})`
-        : `Flight arrives at ${new Date(finalArrival).toISOString()} after hotel front-desk cutoff ${new Date(cutoff).toISOString()} with late check-in disallowed`,
+        : `Estimated hotel arrival ${new Date(hotelArrival).toISOString()} exceeds front-desk cutoff ${new Date(cutoff).toISOString()} with late check-in disallowed`,
     });
     if (!orderOk || !arrivalWithinHours) {
       hardViolations.push({
         category: 'HOTEL_OPERATING_HOURS',
         severity: 'HARD',
         message: `Hotel "${hotel.hotelName}" operating hours / late check-in conflict detected.`,
-        details: { hotelId: hotel.id, finalArrival, cutoff, lateAllowed },
+        details: { hotelId: hotel.id, finalArrival, hotelArrival, cutoff, lateAllowed },
       });
     }
   }
 
-  // 6: Budget cap
-  const withinBudget = itinerary.totalRecoveryCostUsd <= constraints.budgetCapUsd;
+  // 6: Budget cap (validate finite non-negative cost and cap)
+  const costValid =
+    Number.isFinite(itinerary.totalRecoveryCostUsd) &&
+    itinerary.totalRecoveryCostUsd >= 0 &&
+    Number.isFinite(constraints.budgetCapUsd) &&
+    constraints.budgetCapUsd >= 0;
+  const withinBudget = costValid && itinerary.totalRecoveryCostUsd <= constraints.budgetCapUsd;
   checks.push({
     rule: 'BUDGET_CAP',
     passed: withinBudget,
@@ -674,7 +748,9 @@ export function validateCandidateConstraintsPure(
     hardViolations.push({
       category: 'BUDGET_CAP',
       severity: 'HARD',
-      message: `Recovery cost $${itinerary.totalRecoveryCostUsd.toFixed(2)} exceeds budget cap $${constraints.budgetCapUsd.toFixed(2)}.`,
+      message: costValid
+        ? `Recovery cost $${itinerary.totalRecoveryCostUsd.toFixed(2)} exceeds budget cap $${constraints.budgetCapUsd.toFixed(2)}.`
+        : 'Invalid negative or non-finite recovery cost or budget cap.',
       details: { totalCost: itinerary.totalRecoveryCostUsd, budgetCap: constraints.budgetCapUsd },
     });
   }
@@ -794,6 +870,7 @@ export interface ProactiveTimelineInput {
   revalidatedBeforeExecAt?: number | null;
   providerConfirmationRef?: string | null;
   holdState: 'NONE' | 'SEARCHED' | 'HELD' | 'CONFIRMED' | 'FAILED';
+  evidenceSource?: 'INVENTORY_SIMULATOR' | 'PROVIDER_SANDBOX' | 'LIVE_PROVIDER' | 'ASSUMED_OFFSET';
   reactiveBaselineMinutes?: number;
   isTestScenario?: boolean;
 }
@@ -803,6 +880,13 @@ export function computePlgPure(input: ProactiveTimelineInput): {
   plgMinutes: number | null;
   ineligibleReason: string | null;
 } {
+  if (input.evidenceSource === 'ASSUMED_OFFSET') {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Predefined timestamp offsets are not valid confirmation evidence.',
+    };
+  }
   if (!input.earlyWarningSignalAt) {
     return {
       eligibleForPlg: false,
@@ -824,26 +908,210 @@ export function computePlgPure(input: ProactiveTimelineInput): {
       ineligibleReason: `Inventory state is ${input.holdState}; only CONFIRMED viable inventory qualifies for PLG.`,
     };
   }
-  if (!input.inventoryConfirmedAt || !input.providerConfirmationRef) {
+  if (!input.inventoryConfirmedAt || !input.providerConfirmationRef?.trim()) {
     return {
       eligibleForPlg: false,
       plgMinutes: null,
-      ineligibleReason: 'Missing inventory confirmation timestamp or provider confirmation reference.',
+      ineligibleReason: 'Missing inventory confirmation timestamp or genuine provider/simulator confirmation reference.',
     };
   }
-  if (input.inventorySearchedAt && input.inventoryConfirmedAt < input.inventorySearchedAt) {
+  if (!input.inventorySearchedAt) {
     return {
       eligibleForPlg: false,
       plgMinutes: null,
-      ineligibleReason: 'Invalid timeline: confirmation timestamp precedes inventory search timestamp.',
+      ineligibleReason: 'Missing inventory search timestamp prior to confirmation.',
     };
   }
+
+  // Validate strict chronological ordering across all recorded stages
+  if (input.aiDetectedAt != null && input.aiDetectedAt < input.earlyWarningSignalAt) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: AI detection precedes early-warning signal.',
+    };
+  }
+  const searchFloor = input.aiDetectedAt ?? input.earlyWarningSignalAt;
+  if (input.inventorySearchedAt < searchFloor) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: inventory search precedes early-warning/AI detection.',
+    };
+  }
+  if (input.availabilityVerifiedAt != null && input.availabilityVerifiedAt < input.inventorySearchedAt) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: availability verification precedes inventory search.',
+    };
+  }
+  const holdFloor = input.availabilityVerifiedAt ?? input.inventorySearchedAt;
+  if (input.inventoryHoldAt != null && input.inventoryHoldAt < holdFloor) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: inventory hold precedes search/verification.',
+    };
+  }
+  const confirmFloor = input.inventoryHoldAt ?? input.availabilityVerifiedAt ?? input.inventorySearchedAt;
+  if (input.inventoryConfirmedAt < confirmFloor) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: confirmation precedes search, verification, or hold.',
+    };
+  }
+  if (input.inventoryConfirmedAt < input.earlyWarningSignalAt) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: confirmation precedes early-warning signal.',
+    };
+  }
+  if (input.inventoryConfirmedAt >= input.officialDisruptionAt) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Confirmation occurred at or after official disruption announcement (reactive, not proactive).',
+    };
+  }
+  if (input.revalidatedBeforeExecAt != null && input.revalidatedBeforeExecAt < input.inventoryConfirmedAt) {
+    return {
+      eligibleForPlg: false,
+      plgMinutes: null,
+      ineligibleReason: 'Invalid timeline: execution revalidation precedes inventory confirmation.',
+    };
+  }
+
   const gainMin = Number(((input.officialDisruptionAt - input.inventoryConfirmedAt) / 60_000).toFixed(2));
   return {
     eligibleForPlg: true,
     plgMinutes: gainMin,
     ineligibleReason: null,
   };
+}
+
+export interface SimulatedInventorySlot {
+  id: string;
+  availableUnits: number;
+  available: boolean;
+  depletesAtMs?: number;
+  providerRef: string;
+}
+
+export interface SimulatedHold {
+  holdId: string;
+  itemId: string;
+  heldAt: number;
+  expiresAt: number;
+  status: 'HELD' | 'CONFIRMED' | 'EXPIRED' | 'RELEASED';
+}
+
+/**
+ * Stateful time-ordered inventory simulator with stock depletion,
+ * distinguishing searches, temporary holds, and confirmed bookings.
+ */
+export class InventorySimulator {
+  private readonly items = new Map<string, SimulatedInventorySlot>();
+  private readonly holds = new Map<string, SimulatedHold>();
+  private readonly events: Array<{ at: number; stage: string; itemId: string; detail: string }> = [];
+  private seq = 0;
+
+  constructor(slots: SimulatedInventorySlot[]) {
+    for (const s of slots) {
+      this.items.set(s.id, { ...s });
+    }
+  }
+
+  private expireHoldsAt(atMs: number) {
+    for (const hold of this.holds.values()) {
+      if (hold.status === 'HELD' && hold.expiresAt <= atMs) {
+        hold.status = 'EXPIRED';
+        const item = this.items.get(hold.itemId);
+        if (item) {
+          item.availableUnits += 1;
+          item.available = item.availableUnits > 0;
+        }
+        this.events.push({ at: atMs, stage: 'HOLD_EXPIRED', itemId: hold.itemId, detail: `Hold ${hold.holdId} expired` });
+      }
+    }
+    for (const item of this.items.values()) {
+      if (item.depletesAtMs !== undefined && atMs >= item.depletesAtMs && item.availableUnits > 0) {
+        item.availableUnits = 0;
+        item.available = false;
+        this.events.push({ at: atMs, stage: 'INVENTORY_DEPLETED', itemId: item.id, detail: 'Depleted by external market demand' });
+      }
+    }
+  }
+
+  search(atMs: number, itemIds?: string[]): { searchedAt: number; availableIds: string[] } {
+    this.expireHoldsAt(atMs);
+    const availableIds: string[] = [];
+    for (const item of this.items.values()) {
+      if (itemIds && !itemIds.includes(item.id)) continue;
+      if (item.available && item.availableUnits > 0) {
+        availableIds.push(item.id);
+      }
+    }
+    this.events.push({ at: atMs, stage: 'SEARCHED', itemId: availableIds.join(',') || 'NONE', detail: `Found ${availableIds.length} available options` });
+    return { searchedAt: atMs, availableIds };
+  }
+
+  verifyAvailability(atMs: number, itemId: string): { verified: boolean; verifiedAt: number; remainingUnits: number } {
+    this.expireHoldsAt(atMs);
+    const item = this.items.get(itemId);
+    const verified = Boolean(item && item.available && item.availableUnits > 0);
+    this.events.push({
+      at: atMs,
+      stage: 'AVAILABILITY_VERIFIED',
+      itemId,
+      detail: verified ? `${item!.availableUnits} units available` : 'Unavailable or depleted',
+    });
+    return { verified, verifiedAt: atMs, remainingUnits: item?.availableUnits ?? 0 };
+  }
+
+  hold(atMs: number, itemId: string, ttlMs = 10 * 60_000): { ok: boolean; hold?: SimulatedHold; reason?: string } {
+    this.expireHoldsAt(atMs);
+    const item = this.items.get(itemId);
+    if (!item || !item.available || item.availableUnits <= 0) {
+      return { ok: false, reason: `Item ${itemId} unavailable at ${atMs}` };
+    }
+    item.availableUnits -= 1;
+    item.available = item.availableUnits > 0;
+    this.seq += 1;
+    const hold: SimulatedHold = {
+      holdId: `HOLD-${this.seq}-${itemId}`,
+      itemId,
+      heldAt: atMs,
+      expiresAt: atMs + ttlMs,
+      status: 'HELD',
+    };
+    this.holds.set(hold.holdId, hold);
+    this.events.push({ at: atMs, stage: 'HELD', itemId, detail: `Held unit (${item.availableUnits} left)` });
+    return { ok: true, hold };
+  }
+
+  confirm(
+    atMs: number,
+    holdId: string,
+  ): { ok: boolean; confirmedAt?: number; providerConfirmationRef?: string; reason?: string } {
+    this.expireHoldsAt(atMs);
+    const hold = this.holds.get(holdId);
+    if (!hold) return { ok: false, reason: 'Hold not found' };
+    if (hold.status !== 'HELD') return { ok: false, reason: `Hold is ${hold.status}, cannot confirm` };
+    const item = this.items.get(hold.itemId);
+    if (!item) return { ok: false, reason: 'Inventory item not found' };
+    hold.status = 'CONFIRMED';
+    this.seq += 1;
+    const ref = `SIM-CONF-${item.providerRef}-${this.seq}`;
+    this.events.push({ at: atMs, stage: 'CONFIRMED', itemId: hold.itemId, detail: `Confirmed ref=${ref}` });
+    return { ok: true, confirmedAt: atMs, providerConfirmationRef: ref };
+  }
+
+  getAuditEvents() {
+    return [...this.events];
+  }
 }
 
 export async function recordProactiveTimeline(db: DrizzleDB, input: ProactiveTimelineInput) {
@@ -950,12 +1218,15 @@ export async function recordRecoveryExpenseIdempotent(
     category: ExpenseCategory;
     originalAmount: number;
     originalCurrency: string;
-    costType: 'ESTIMATED' | 'CONFIRMED';
+    costType: 'ESTIMATED' | 'SIMULATED' | 'CONFIRMED';
     providerRef?: string;
     idempotencyKey: string;
     description: string;
   },
 ) {
+  if (!Number.isFinite(input.originalAmount) || input.originalAmount < 0) {
+    throw new Error('Recovery expense amount must be a non-negative finite number');
+  }
   const existing = await db
     .select()
     .from(recoveryExpenses)
@@ -1041,6 +1312,9 @@ export async function evaluateNrcdForEvent(
         expenseCount: atcExpenses.length,
         confirmedUsd: Number(
           atcExpenses.filter((e) => e.costType === 'CONFIRMED').reduce((s, e) => s + e.normalizedUsd, 0).toFixed(2),
+        ),
+        simulatedUsd: Number(
+          atcExpenses.filter((e) => e.costType === 'SIMULATED').reduce((s, e) => s + e.normalizedUsd, 0).toFixed(2),
         ),
         estimatedUsd: Number(
           atcExpenses.filter((e) => e.costType === 'ESTIMATED').reduce((s, e) => s + e.normalizedUsd, 0).toFixed(2),

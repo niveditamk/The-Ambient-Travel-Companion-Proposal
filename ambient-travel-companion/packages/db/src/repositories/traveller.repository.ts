@@ -1,8 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { DrizzleDB } from '../connection.js';
-import { travellers } from '../schema/travellers.js';
-import { emergencyContacts } from '../schema/travellers.js';
-import type { NewTraveller, Traveller } from '../schema/travellers.js';
+import { travellers, emergencyContacts, type NewTraveller, type Traveller } from '../schema.js';
 
 export class TravellerRepository {
   constructor(private readonly db: DrizzleDB) {}

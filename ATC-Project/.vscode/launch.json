@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run & Debug All ATC Websites in Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:5173/login",
+      "webRoot": "${workspaceFolder}/ATC-Customer-Website/src",
+      "preLaunchTask": "Start All ATC Services (In VS Code Terminals)"
+    },
+    {
+      "name": "Run & Debug Admin Website in Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:5174/login",
+      "webRoot": "${workspaceFolder}/ATC-Admin-Website/src",
+      "preLaunchTask": "Start All ATC Services (In VS Code Terminals)"
+    }
+  ]
+}

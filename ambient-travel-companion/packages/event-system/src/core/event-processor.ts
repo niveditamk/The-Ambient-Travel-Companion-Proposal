@@ -1,7 +1,6 @@
-import { Event, EventType, EventStatus, EventMetadata, EventPayload, DecisionLedgerEntry, DuplicatePreventionRecord } from './types.js';
-import { db } from '../../../db/src/connection';
-import { events } from '../../../db/src/schema/events';
-import { decisionLedger } from '../../../db/src/schema/decision-ledger';
+import { Event, EventType, EventStatus, EventMetadata, EventPayload } from './types.js';
+import { db } from '@atc/db';
+import { events, decisionLedger } from '@atc/db/schema';
 import { and, eq } from 'drizzle-orm';
 
 /**
@@ -56,16 +55,17 @@ export class EventProcessor {
       maxRetries: this.maxRetries,
     };
 
+    const now = Date.now();
     // Insert into database
     await db.insert(events).values({
       id,
       tripId,
       type,
-      status: 0 /* PENDING */,
-      timestamp: Date.now(),
+      status: 'PENDING',
       data: JSON.stringify(payload),
       idempotencyKey: key,
       processed: 0,
+      createdAt: now,
     });
 
     return event;
@@ -92,8 +92,8 @@ export class EventProcessor {
       status: result.processed ? EventStatus.COMPLETED : EventStatus.PENDING,
       payload: JSON.parse(result.data || '{}'),
       metadata: {},
-      timestamp: result.timestamp,
-      idempotencyKey: result.idempotencyKey,
+      timestamp: result.createdAt ?? Date.now(),
+      idempotencyKey: result.idempotencyKey ?? key,
       retryCount: 0,
       maxRetries: this.maxRetries,
     };
@@ -129,7 +129,7 @@ export class EventProcessor {
         };
       } else {
         // Handle failure - retry or dead-letter
-        return this.handleEventFailure(event, result.error);
+        return this.handleEventFailure(event, result.error ?? 'Unknown event failure');
       }
     } catch (err: any) {
       return this.handleEventFailure(event, err.message);
@@ -232,7 +232,7 @@ export class EventProcessor {
     await db.insert(decisionLedger).values({
       id: `ledger-${event.id}`,
       tripId: event.tripId,
-      sequenceNumber: 0, // Would be calculated based on existing entries
+      sequenceNumber: 0,
       decisionId: event.id,
       timestamp: event.timestamp,
       agentInputs: JSON.stringify({ eventType: event.type }),
@@ -242,7 +242,6 @@ export class EventProcessor {
       approvalStatus: 'PENDING',
       executionStatus: 'PENDING',
       verificationResults: JSON.stringify({}),
-      createdAt: event.timestamp,
     });
   }
 
@@ -285,9 +284,9 @@ export class EventProcessor {
   private async sendToDeadLetter(event: Event, error: string): Promise<void> {
     await db
       .update(events)
-      .set({ 
-        error,
-        deadLetterReason: error,
+      .set({
+        lastError: error,
+        status: 'FAILED_DLQ',
         processed: 3 /* DEAD_LETTER */,
       })
       .where(eq(events.id, event.id));
@@ -311,7 +310,7 @@ export class EventProcessor {
         status: e.processed ? EventStatus.COMPLETED : EventStatus.PENDING,
         payload: JSON.parse(e.data || '{}'),
         metadata: {},
-        timestamp: e.timestamp,
+        timestamp: e.createdAt ?? Date.now(),
         idempotencyKey: e.idempotencyKey,
         retryCount: 0,
         maxRetries: this.maxRetries,

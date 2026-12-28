@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="AVIONICS & TELEMETRY">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#071827" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38D9F5" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#38D9F5" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#38D9F5" stop-opacity="0.08" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="480" fill="url(#bg)" />
+  <circle cx="920" cy="125" r="95" fill="#38D9F5" fill-opacity="0.14" />
+  <circle cx="920" cy="125" r="150" fill="none" stroke="#38D9F5" stroke-opacity="0.2" stroke-dasharray="6 8" />
+  <path d="M0 375 Q600 325 1200 375 L1200 480 L0 480 Z" fill="url(#glow)" />
+  <path d="M180 340 L480 160 L720 160 L1020 340 Z M260 280 L540 280 L540 210 L260 210 Z M660 280 L940 280 L940 210 L660 210 Z" fill="#38D9F5" fill-opacity="0.32" stroke="#38D9F5" stroke-width="2.5" stroke-linejoin="round" />
+  <g font-family="Inter, system-ui, sans-serif" fill="#F8FAFC">
+    <text x="64" y="76" font-size="16" font-weight="600" letter-spacing="3" fill="#38D9F5">AMBIENT TRAVEL COMPANION</text>
+    <text x="64" y="112" font-size="28" font-weight="700" letter-spacing="1">AVIONICS & TELEMETRY</text>
+  </g>
+</svg>

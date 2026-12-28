@@ -25,10 +25,50 @@ const STALE_INVENTORY_MS = 10 * 60_000;
  * Never claims live airline/hotel availability unless live provider integration returns it.
  */
 export async function ensureDefaultInventory(db: DrizzleDB): Promise<void> {
-  const existing = await db.select({ id: travelInventory.id }).from(travelInventory).limit(1);
-  if (existing.length > 0) return;
-
+  const seedIds = [
+    'inv-flt-aa174',
+    'inv-rebook-dl402',
+    'inv-hotel-peninsula',
+    'inv-ground-uberblk',
+    'inv-svc-fasttrack',
+  ];
+  const existing = await db.select().from(travelInventory).limit(10);
   const now = Date.now();
+  if (existing.length > 0) {
+    // Refresh built-in sandbox seed holds only if stale across sessions (> 60s old),
+    // preserving intra-test depletions and explicit expiration tests.
+    const seedUnits: Record<string, number> = {
+      'inv-flt-aa174': 4,
+      'inv-rebook-dl402': 2,
+      'inv-hotel-peninsula': 3,
+      'inv-ground-uberblk': 6,
+      'inv-svc-fasttrack': 5,
+    };
+    for (const row of existing) {
+      const needsRefresh =
+        row.availabilityStatus === 'HOLD_EXPIRED' ||
+        row.availabilityStatus === 'UNAVAILABLE' ||
+        row.availableUnits <= 0 ||
+        Boolean(row.holdExpiresAt && row.holdExpiresAt < now);
+      if (seedIds.includes(row.id) && row.lastVerifiedAt < now - 60_000 && needsRefresh) {
+        const isLimited = row.id === 'inv-rebook-dl402';
+        await db
+          .update(travelInventory)
+          .set({
+            availabilityStatus: isLimited ? 'LIMITED' : 'AVAILABLE',
+            availableUnits: Math.max(seedUnits[row.id] ?? 3, row.availableUnits),
+            departureAt: row.id === 'inv-hotel-peninsula' ? now + 6 * 3600_000 : now + 3 * 3600_000,
+            arrivalAt: row.id === 'inv-hotel-peninsula' ? now + 30 * 3600_000 : now + 8 * 3600_000,
+            holdExpiresAt: now + 45 * 60_000,
+            lastVerifiedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(travelInventory.id, row.id));
+      }
+    }
+    return;
+  }
+
   const seedItems = [
     {
       id: 'inv-flt-aa174',
@@ -374,7 +414,8 @@ export async function reserveInventoryIdempotently(
   const remaining = Math.max(0, check.item.availableUnits - 1);
   const newStatus = remaining === 0 ? 'BOOKED' : check.item.availabilityStatus;
 
-  const [updated] = await db
+  // Atomic conditional decrement prevents concurrent overbooking of the last unit
+  const updatedRows = await db
     .update(travelInventory)
     .set({
       availableUnits: remaining,
@@ -382,8 +423,13 @@ export async function reserveInventoryIdempotently(
       lastVerifiedAt: now,
       updatedAt: now,
     })
-    .where(eq(travelInventory.id, check.item.id))
+    .where(and(eq(travelInventory.id, check.item.id), eq(travelInventory.availableUnits, check.item.availableUnits)))
     .returning();
+
+  const updated = updatedRows[0];
+  if (!updated) {
+    return { ok: false, reason: 'Concurrent inventory modification detected; please revalidate and retry.' };
+  }
 
   await db.insert(inventoryHistory).values({
     id: `invh-${nanoid(12)}`,

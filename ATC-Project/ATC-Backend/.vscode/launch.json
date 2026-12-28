@@ -1,0 +1,38 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Backend Server (Fastify :3000)",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["./node_modules/tsx/dist/cli.mjs", "src/index.ts"],
+      "cwd": "${workspaceFolder}/server",
+      "env": {
+        "PORT": "3000",
+        "HOST": "127.0.0.1",
+        "DATABASE_URL": "${workspaceFolder}/database/atc.db",
+        "ML_SERVICE_URL": "http://127.0.0.1:8000"
+      },
+      "preLaunchTask": "Start ML Service"
+    },
+    {
+      "name": "Debug Python ML Service (FastAPI :8000)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["main:app", "--host", "127.0.0.1", "--port", "8000"],
+      "cwd": "${workspaceFolder}/ml-service",
+      "python": "${workspaceFolder}/ml-service/.venv/Scripts/python.exe"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Debug Full Backend + ML Stack",
+      "configurations": [
+        "Debug Python ML Service (FastAPI :8000)",
+        "Debug Backend Server (Fastify :3000)"
+      ]
+    }
+  ]
+}

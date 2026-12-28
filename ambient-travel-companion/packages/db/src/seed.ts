@@ -1,11 +1,15 @@
 import { createDatabase } from './connection.js';
-import { users } from './schema/users.js';
-import { travellers, emergencyContacts } from './schema/travellers.js';
-import { trips } from './schema/trips.js';
-import { flightLegs } from './schema/flight-legs.js';
-import { meetings, attendees } from './schema/meetings.js';
-import { hotelReservations } from './schema/hotels.js';
-import { transportation } from './schema/transportation.js';
+import {
+  users,
+  travellers,
+  emergencyContacts,
+  trips,
+  flightLegs,
+  meetings,
+  attendees,
+  hotelReservations,
+  transportation,
+} from './schema.js';
 import { nanoid } from 'nanoid';
 
 function id() { return nanoid(21); }

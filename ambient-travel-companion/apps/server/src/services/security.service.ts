@@ -4,25 +4,60 @@ import { desc, eq } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import type { DrizzleDB } from '../db/connection.js';
 import { auditLogs, securityEvents, trips } from '../db/schema.js';
-import { verifyActiveSession, type AuthTokenPayload, type UserRole } from '../middleware/auth.js';
+import {
+  getJwtSigningSecret,
+  verifyActiveSession,
+  verifyCsrfForCookieAuth,
+  type AuthTokenPayload,
+  type UserRole,
+} from '../middleware/auth.js';
 
 const WEBHOOK_TOLERANCE_MS = 5 * 60 * 1000;
 const usedNonces = new Map<string, number>();
 
+let ephemeralEncSecret: string | null = null;
+let ephemeralAuditSecret: string | null = null;
+let ephemeralWebhookSecret: string | null = null;
+
 function getEncryptionKey(): Buffer {
-  const raw =
-    process.env.ATC_DATA_ENCRYPTION_KEY?.trim() ||
-    process.env.JWT_SECRET?.trim() ||
-    'atc-managed-dev-key-2026';
-  return crypto.createHash('sha256').update(raw).digest();
+  const raw = process.env.ATC_DATA_ENCRYPTION_KEY?.trim() || process.env.JWT_SECRET?.trim();
+  if (raw) {
+    return crypto.createHash('sha256').update(raw).digest();
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SECURITY CONFIGURATION ERROR: ATC_DATA_ENCRYPTION_KEY or JWT_SECRET must be set in production.');
+  }
+  if (!ephemeralEncSecret) ephemeralEncSecret = crypto.randomBytes(32).toString('hex');
+  return crypto.createHash('sha256').update(ephemeralEncSecret).digest();
 }
 
 function getAuditSigningSecret(): string {
-  return process.env.AUDIT_SIGNING_SECRET?.trim() || process.env.JWT_SECRET?.trim() || 'atc-audit-hmac-2026';
+  const raw = process.env.AUDIT_SIGNING_SECRET?.trim() || process.env.JWT_SECRET?.trim();
+  if (raw) return raw;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SECURITY CONFIGURATION ERROR: AUDIT_SIGNING_SECRET or JWT_SECRET must be set in production.');
+  }
+  if (!ephemeralAuditSecret) ephemeralAuditSecret = crypto.randomBytes(32).toString('hex');
+  return ephemeralAuditSecret;
 }
 
 function getWebhookSecret(): string {
-  return process.env.WEBHOOK_SIGNING_SECRET?.trim() || process.env.APPROVAL_SERVICE_TOKEN?.trim() || 'atc-webhook-secret-2026';
+  const raw = process.env.WEBHOOK_SIGNING_SECRET?.trim() || process.env.APPROVAL_SERVICE_TOKEN?.trim();
+  if (raw) return raw;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SECURITY CONFIGURATION ERROR: WEBHOOK_SIGNING_SECRET or APPROVAL_SERVICE_TOKEN must be set in production.');
+  }
+  if (!ephemeralWebhookSecret) ephemeralWebhookSecret = crypto.randomBytes(32).toString('hex');
+  return ephemeralWebhookSecret;
+}
+
+export function validateSecuritySecretsInProduction(): void {
+  if (process.env.NODE_ENV === 'production') {
+    getJwtSigningSecret();
+    getEncryptionKey();
+    getAuditSigningSecret();
+    getWebhookSecret();
+  }
 }
 
 /** Encrypt sensitive payloads using AES-256-GCM with random 12-byte IV. */
@@ -242,6 +277,25 @@ export async function authorizeActor(
       authorized: false,
       statusCode: 401,
       error: 'Authentication required (session missing or expired).',
+    };
+  }
+  const csrf = verifyCsrfForCookieAuth(request);
+  if (!csrf.ok) {
+    await recordSecurityEvent(db, {
+      eventType: 'CSRF_VALIDATION_FAILED',
+      severity: 'HIGH',
+      actorId: user.sub,
+      actorRole: user.role,
+      ipAddress: request.ip,
+      endpoint,
+      resourceId,
+      blocked: true,
+      details: { reason: csrf.reason },
+    });
+    return {
+      authorized: false,
+      statusCode: 403,
+      error: csrf.reason || 'CSRF validation failed.',
     };
   }
   if (!allowedRoles.includes(user.role)) {

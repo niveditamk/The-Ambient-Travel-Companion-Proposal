@@ -1,0 +1,24 @@
+{
+  "version": "v1.39.0-feedback-calibrated",
+  "createdAt": 1798349034561,
+  "trainer": "ts-heldout-logistic-calibrator",
+  "weights": {
+    "w0": 1.227559,
+    "w1": 1.991581,
+    "w2": 1.629354
+  },
+  "heldOutMetrics": {
+    "brierScore": 0.0002,
+    "calibrationError": 0.0133,
+    "accuracy": 1
+  },
+  "baselineMetrics": {
+    "brierScore": 0.0394,
+    "calibrationError": 0.1978,
+    "accuracy": 1
+  },
+  "improvedOverBaseline": true,
+  "validatedFeedbackIds": [
+    "hfb-78lXl8ATX_Di"
+  ]
+}

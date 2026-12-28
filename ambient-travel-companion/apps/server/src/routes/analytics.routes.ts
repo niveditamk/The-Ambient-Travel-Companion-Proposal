@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { AnalyticsIntelligenceAgent } from '@atc/agents';
+import { ADMIN_PORTAL_ROLES, authenticateRequest } from '../middleware/auth.js';
 import {
   flightLegs,
   decisions,
@@ -11,7 +12,9 @@ import {
 
 export async function analyticsRoutes(app: FastifyInstance) {
   // GET /api/analytics/overview - Live database + Agent 8 operational analytics (no hardcoded stats)
-  app.get('/overview', async () => {
+  app.get('/overview', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const [allTrips, allFlights, allDecisions, allRecoveryPlans, allNotifications, allVerifications] =
       await Promise.all([
         app.db.select().from(trips),

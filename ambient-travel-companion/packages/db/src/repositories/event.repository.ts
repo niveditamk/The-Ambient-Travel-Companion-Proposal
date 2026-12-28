@@ -1,7 +1,6 @@
 import { eq, and } from 'drizzle-orm';
 import type { DrizzleDB } from '../connection.js';
-import { events } from '../schema/events.js';
-import type { Event, NewEvent } from '../schema/events.js';
+import { events, type Event, type NewEvent } from '../schema.js';
 
 export type EventFilters = {
   type?: string;

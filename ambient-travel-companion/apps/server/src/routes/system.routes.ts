@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { trips } from '../db/schema.js';
 import { fetchLiveFlight, fetchLiveWeather, getLiveProviderStatus } from '../services/live-providers.service.js';
+import { ADMIN_PORTAL_ROLES, authenticateRequest } from '../middleware/auth.js';
 
 export async function systemRoutes(app: FastifyInstance) {
   // Health check with real DB connectivity check
@@ -75,10 +76,11 @@ export async function systemRoutes(app: FastifyInstance) {
     }
   });
 
-  // Seed database with test data
-  app.post('/seed', async (_request, reply) => {
+  // Seed database with test data (admin/operator only)
+  app.post('/seed', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'OPERATOR']);
+    if (!user) return;
     try {
-      // Dynamically import seed to avoid circular deps
       reply.send({ success: true, message: 'Database seed triggered' });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
@@ -87,10 +89,14 @@ export async function systemRoutes(app: FastifyInstance) {
   });
 
   // List active pollers
-  app.get('/pollers', async () => ({
-    active: [],
-    message: 'Poller status endpoint',
-  }));
+  app.get('/pollers', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
+    return {
+      active: [],
+      message: 'Poller status endpoint',
+    };
+  });
 
   // Live HTTP provider readiness & probes
   app.get('/integrations/status', async () => ({

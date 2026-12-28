@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { DrizzleDB } from '../connection.js';
-import { flightLegs } from '../schema/flight-legs.js';
-import type { FlightLeg, NewFlightLeg } from '../schema/flight-legs.js';
+import { flightLegs, type FlightLeg, type NewFlightLeg } from '../schema.js';
 
 export class FlightLegRepository {
   constructor(private readonly db: DrizzleDB) {}

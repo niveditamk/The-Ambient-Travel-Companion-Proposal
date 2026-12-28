@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { desc, eq } from 'drizzle-orm';
 import {
   trips,
+  travellers,
   events,
   decisions,
 } from '../db/schema.js';
 import { nanoid } from 'nanoid';
 import { broadcastEvent } from '../sse/flight-events.js';
 import { fetchLiveRouteEstimate, fetchLiveWeather } from '../services/live-providers.service.js';
+import { assertTripOwnership, authenticateRequest, isCustomerRole } from '../middleware/auth.js';
 
 const locationSchema = z.object({
   latitude: z.number().min(-90).max(90),
@@ -54,7 +56,20 @@ const updateStatusSchema = z.object({
 export async function tripRoutes(app: FastifyInstance) {
   // POST /trips - Create a new trip
   app.post('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ['ADMIN', 'APPROVER', 'OPERATOR', 'CUSTOMER', 'TRAVELLER']);
+    if (!user) return;
     const data = createTripSchema.parse(request.body);
+    const [owner] = await app.db.select().from(travellers).where(eq(travellers.id, data.travellerId)).limit(1);
+    if (isCustomerRole(user.role)) {
+      const matchesUser = Boolean(owner?.userId && owner.userId === user.sub);
+      const matchesEmail = Boolean(owner?.email && owner.email.trim().toLowerCase() === user.email.trim().toLowerCase());
+      if (!owner || (!matchesUser && !matchesEmail)) {
+        return reply.code(403).send({
+          success: false,
+          error: 'Customers can only create trips for their own profile.',
+        });
+      }
+    }
     const now = Date.now();
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const id = `TRIP-${dateStr}-${nanoid(4).toUpperCase()}`;
@@ -63,6 +78,7 @@ export async function tripRoutes(app: FastifyInstance) {
       .insert(trips)
       .values({
         id,
+        customerId: owner?.userId ?? (isCustomerRole(user.role) ? user.sub : null),
         travellerId: data.travellerId,
         title: data.title,
         description: data.description ?? null,
@@ -80,8 +96,10 @@ export async function tripRoutes(app: FastifyInstance) {
     });
   });
 
-  // GET /trips - List all trips (optional travellerId filter)
-  app.get('/', async (request, _reply) => {
+  // GET /trips - List all trips (scoped to owned trips for TRAVELLER role)
+  app.get('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const query = request.query as { travellerId?: string; status?: string };
     let result;
 
@@ -99,12 +117,24 @@ export async function tripRoutes(app: FastifyInstance) {
       result = await app.db.select().from(trips);
     }
 
+    if (isCustomerRole(user.role)) {
+      const ownTravs = await app.db
+        .select({ id: travellers.id })
+        .from(travellers)
+        .where(eq(travellers.email, user.email.toLowerCase()));
+      const ownIds = new Set(ownTravs.map((t) => t.id));
+      result = result.filter((t) => t.customerId === user.sub || ownIds.has(t.travellerId));
+    }
+
     return { success: true, data: result };
   });
 
   // GET /trips/:id - Get trip by ID with all relations
   app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
+    if (!(await assertTripOwnership(app.db, user, id, reply, false))) return;
 
     const trip = await app.db.query.trips.findFirst({
       where: eq(trips.id, id),
@@ -128,7 +158,10 @@ export async function tripRoutes(app: FastifyInstance) {
   app.patch<{ Params: { id: string } }>(
     '/:id/status',
     async (request, reply) => {
+      const user = await authenticateRequest(app.db, request, reply);
+      if (!user) return;
       const { id } = request.params;
+      if (!(await assertTripOwnership(app.db, user, id, reply, true))) return;
       const { status } = updateStatusSchema.parse(request.body);
 
       const [result] = await app.db
@@ -150,8 +183,11 @@ export async function tripRoutes(app: FastifyInstance) {
   );
 
   // GET /trips/:id/events - Get events for a trip
-  app.get<{ Params: { id: string } }>('/:id/events', async (request, _reply) => {
+  app.get<{ Params: { id: string } }>('/:id/events', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
+    if (!(await assertTripOwnership(app.db, user, id, reply, false))) return;
     const result = await app.db
       .select()
       .from(events)
@@ -161,8 +197,11 @@ export async function tripRoutes(app: FastifyInstance) {
   });
 
   // GET /trips/:id/decisions - Get decisions for a trip
-  app.get<{ Params: { id: string } }>('/:id/decisions', async (request, _reply) => {
+  app.get<{ Params: { id: string } }>('/:id/decisions', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
+    if (!(await assertTripOwnership(app.db, user, id, reply, false))) return;
     const result = await app.db
       .select()
       .from(decisions)
@@ -173,7 +212,10 @@ export async function tripRoutes(app: FastifyInstance) {
 
   // POST /trips/:id/location - Update live traveller GPS coordinates, enrich weather/ETA, broadcast SSE
   app.post<{ Params: { id: string } }>('/:id/location', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
+    if (!(await assertTripOwnership(app.db, user, id, reply, true))) return;
     const data = locationSchema.parse(request.body);
     const trip = await app.db.query.trips.findFirst({
       where: eq(trips.id, id),
@@ -222,7 +264,10 @@ export async function tripRoutes(app: FastifyInstance) {
 
   // GET /trips/:id/location - Get latest live traveller GPS coordinates
   app.get<{ Params: { id: string } }>('/:id/location', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
+    if (!(await assertTripOwnership(app.db, user, id, reply, false))) return;
     const cached = latestTripLocations.get(id);
     if (cached) return { success: true, data: cached };
 

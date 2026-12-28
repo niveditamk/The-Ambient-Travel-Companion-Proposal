@@ -1,0 +1,15 @@
+{
+  "terminal.integrated.defaultProfile.windows": "PowerShell (Clean)",
+  "terminal.integrated.profiles.windows": {
+    "PowerShell (Clean)": {
+      "source": "PowerShell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass"]
+    },
+    "Command Prompt": {
+      "path": "${env:windir}\\System32\\cmd.exe"
+    }
+  },
+  "python.defaultInterpreterPath": "${workspaceFolder}\\ATC-Backend\\ml-service\\.venv\\Scripts\\python.exe",
+  "python.terminal.activateEnvironment": false,
+  "task.allowAutomaticTasks": "on"
+}

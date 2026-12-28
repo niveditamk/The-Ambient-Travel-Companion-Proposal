@@ -1,0 +1,75 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Install Dependencies",
+      "type": "shell",
+      "command": "npm install",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Check Environment",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/../CHECK-SETUP.ps1\"",
+      "problemMatcher": []
+    },
+    {
+      "label": "Start ML Service",
+      "type": "shell",
+      "command": "cmd /c \"\\\"${workspaceFolder}/../START-ML.bat\\\"\"",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Backend",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/../START-ALL.ps1\" -Target backend -NoBrowser",
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Customer Website",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": {
+        "pattern": [
+          { "regexp": "^(.*)", "file": 1, "location": 2, "message": 3 }
+        ],
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "vite",
+          "endsPattern": "Local:.*5173"
+        }
+      }
+    },
+    {
+      "label": "Start Customer Stack + Backend",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Install Dependencies", "Start Backend", "Start Customer Website"]
+    },
+    {
+      "label": "Build Production",
+      "type": "shell",
+      "command": "npm run build",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "Run All Tests",
+      "type": "shell",
+      "command": "npm test",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Stop Application",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/../STOP-ALL.ps1\"",
+      "problemMatcher": []
+    }
+  ]
+}

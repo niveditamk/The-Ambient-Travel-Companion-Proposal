@@ -1,0 +1,34 @@
+{
+  "name": "Scenario C: On-Time",
+  "description": "On-time flight with high arrival probability",
+  "tripId": "trip-scenario-c",
+  "legs": [
+    {
+      "id": "leg-1",
+      "flightNumber": "BA200",
+      "departureAirport": "LHR",
+      "arrivalAirport": "CDG",
+      "scheduledDeparture": 1700000000000,
+      "scheduledArrival": 1700003800000,
+      "actualArrival": 1700003710000,
+      "delayMinutes": 70,
+      "status": "ON_TIME",
+      "legOrder": 0,
+      "isConnection": 0
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meet-1",
+      "title": "Business Meeting",
+      "scheduledStart": 1700010000000,
+      "scheduledEnd": 1700013600000,
+      "importance": "MEDIUM",
+      "flexibility": "FLEXIBLE"
+    }
+  ],
+  "expectedPolicy": "NORMAL",
+  "expectedAction": "SILENCE",
+  "expectedPArrive": 0.95,
+  "expectedPConnection": 0.98
+}

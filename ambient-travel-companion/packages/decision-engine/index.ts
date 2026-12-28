@@ -52,6 +52,21 @@ export class DecisionEngine {
       };
     }
 
+    if (pArrive >= 0.60 && pArrive <= 0.85 && weight <= 0.5) {
+      if (delay >= 30) {
+        return {
+          policy: 'WARNING',
+          action: 'HEADS_UP',
+          rationale: `Moderate arrival risk with low weight (delay=${delay}m >= 30m): issuing precautionary heads-up`,
+        };
+      }
+      return {
+        policy: 'NORMAL',
+        action: 'SILENCE',
+        rationale: `Explicit uncovered-boundary monitor: 0.60 <= P(arrive)=${(pArrive * 100).toFixed(1)}% <= 0.85, weight=${weight} <= 0.5, delay=${delay}m < 30m`,
+      };
+    }
+
     if (pArrive > 0.85 && weight >= 0.5) {
       return {
         policy: 'WARNING',

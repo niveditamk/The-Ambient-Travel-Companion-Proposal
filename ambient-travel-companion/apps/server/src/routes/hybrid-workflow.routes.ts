@@ -15,6 +15,7 @@ import {
   workflowInstances,
   workflowPolicies,
 } from '../db/schema.js';
+import { ADMIN_PORTAL_ROLES, authenticateRequest } from '../middleware/auth.js';
 import {
   authorizeActor,
   createWebhookSignature,
@@ -36,6 +37,7 @@ import {
   getProductivityAndEvaluationAnalytics,
   getWorkflowModeHistory,
   promoteModelVersion,
+  rollbackModelVersion,
   runControlledImprovementCycle,
   startHybridWorkflow,
   submitHumanFeedbackEntry,
@@ -142,7 +144,9 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
   await ensureDefaultWorkflowState(app.db);
 
   // ── Mode Configuration & History ───────────────────────────────────────────
-  app.get('/mode', async () => {
+  app.get('/mode', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const [current, history] = await Promise.all([
       getCurrentWorkflowMode(app.db),
       getWorkflowModeHistory(app.db),
@@ -170,7 +174,9 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
   });
 
   // ── Configurable Policy Engine ─────────────────────────────────────────────
-  app.get('/policies', async () => {
+  app.get('/policies', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     await ensureDefaultWorkflowState(app.db);
     const rows = await app.db.select().from(workflowPolicies).orderBy(workflowPolicies.priority);
     return { success: true, data: rows };
@@ -259,7 +265,9 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
     return { success: true, data: updated };
   });
 
-  app.post('/policies/evaluate', async (request) => {
+  app.post('/policies/evaluate', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const schema = z.object({
       mode: z.enum(['HUMAN_CONTROLLED', 'FULLY_AUTOMATED']),
       severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']),
@@ -298,11 +306,19 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
       return reply.code(201).send({ success: true, data: result });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Workflow run failed';
-      return reply.code(404).send({ success: false, error: message });
+      request.log.warn({ error: message }, 'POST /api/workflow/run rejected');
+      const statusCode = message.includes('not found')
+        ? 404
+        : message.includes('expired') || message.includes('already') || message.includes('exhausted')
+          ? 409
+          : 400;
+      return reply.code(statusCode).send({ success: false, error: message });
     }
   });
 
-  app.get('/instances', async (request) => {
+  app.get('/instances', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const q = request.query as { tripId?: string };
     const rows = q.tripId
       ? await app.db
@@ -315,6 +331,8 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { id: string } }>('/instances/:id', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const [wf] = await app.db
       .select()
       .from(workflowInstances)
@@ -341,7 +359,9 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get('/executions', async () => {
+  app.get('/executions', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const rows = await app.db.select().from(executionRecords).orderBy(desc(executionRecords.createdAt)).limit(100);
     return { success: true, data: rows };
   });
@@ -369,7 +389,11 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
       return { success: true, data: result };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Decision processing failed';
-      const code = msg.includes('not found') ? 404 : msg.includes('expired') || msg.includes('replay') ? 409 : 400;
+      const code = msg.includes('not found')
+        ? 404
+        : msg.includes('expired') || msg.includes('replay') || msg.includes('already')
+          ? 409
+          : 400;
       return reply.code(code).send({ success: false, error: msg });
     }
   });
@@ -455,14 +479,38 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
     return { success: true, data: promoted };
   });
 
-  app.get('/models', async () => {
+  app.post<{ Params: { id: string } }>('/models/:id/rollback', async (request, reply) => {
+    const auth = await authorizeActor(
+      request,
+      app.db,
+      ['ADMIN'],
+      `/api/workflow/models/${request.params.id}/rollback`,
+      request.params.id,
+    );
+    if (!auth.authorized) return reply.code(auth.statusCode).send({ success: false, error: auth.error });
+
+    const body = z.object({ reason: z.string().optional() }).parse(request.body ?? {});
+    const res = await rollbackModelVersion(app.db, {
+      targetVersionId: request.params.id,
+      actorId: auth.user.sub,
+      actorRole: auth.user.role,
+      reason: body.reason,
+    });
+    return { success: true, data: res };
+  });
+
+  app.get('/models', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     await ensureDefaultWorkflowState(app.db);
     const rows = await app.db.select().from(modelVersions).orderBy(desc(modelVersions.createdAt));
     return { success: true, data: rows };
   });
 
   // ── Travel Inventory Intelligence ──────────────────────────────────────────
-  app.get('/inventory', async (request) => {
+  app.get('/inventory', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const q = request.query as { tripId?: string; category?: string; onlyAvailable?: string };
     const result = await searchInventory(app.db, {
       tripId: q.tripId,
@@ -520,34 +568,46 @@ export async function hybridWorkflowRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string } }>('/inventory/:id/revalidate', async (request, reply) => {
-    const check = await revalidateInventoryItem(app.db, request.params.id, 'OPERATOR_REVALIDATE');
+    const auth = await authorizeActor(request, app.db, ['ADMIN', 'APPROVER', 'OPERATOR'], `/api/workflow/inventory/${request.params.id}/revalidate`);
+    if (!auth.authorized) return reply.code(auth.statusCode).send({ success: false, error: auth.error });
+    const check = await revalidateInventoryItem(app.db, request.params.id, auth.user.name || 'OPERATOR_REVALIDATE');
     if (!check.item) return reply.code(404).send({ success: false, error: check.reason });
     return { success: true, data: check };
   });
 
-  app.get('/inventory/history', async (request) => {
+  app.get('/inventory/history', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const q = request.query as { inventoryId?: string };
     const rows = await getInventoryHistory(app.db, q.inventoryId);
     return { success: true, data: rows };
   });
 
   // ── System Evaluation, Productivity, Security & Audit ──────────────────────
-  app.get('/analytics', async () => {
+  app.get('/analytics', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const data = await getProductivityAndEvaluationAnalytics(app.db);
     return { success: true, data };
   });
 
-  app.get('/evaluations', async () => {
+  app.get('/evaluations', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const rows = await app.db.select().from(evaluationResults).orderBy(desc(evaluationResults.evaluatedAt)).limit(100);
     return { success: true, data: rows };
   });
 
-  app.get('/security', async () => {
+  app.get('/security', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const summary = await getSecuritySummary(app.db);
     return { success: true, data: summary };
   });
 
-  app.get('/audit', async (request) => {
+  app.get('/audit', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply, ADMIN_PORTAL_ROLES);
+    if (!user) return;
     const q = request.query as { tripId?: string; workflowInstanceId?: string };
     const rows = q.workflowInstanceId
       ? await app.db

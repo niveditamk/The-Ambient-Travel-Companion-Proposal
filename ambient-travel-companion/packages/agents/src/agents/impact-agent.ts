@@ -70,13 +70,27 @@ export class ImpactAgent {
     });
 
     // 3. Compute overall meeting weight (0 to 1)
-    // Weighted by the maximum attendee impact, with some aggregation
-    const maxImpact = weightedAttendees.reduce((max, a) => Math.max(max, a.impactMultiplier), 0);
-    const baseMeetingWeight = Math.min(1.0, maxImpact);
-
-    // Adjust based on meeting importance - even if no high-impact attendees,
-    // a critical importance meeting has a higher base weight
-    const finalMeetingWeight = Math.min(1.0, baseMeetingWeight * importanceWeight);
+    let finalMeetingWeight: number;
+    if (weightedAttendees.length > 0) {
+      const maxImpact = weightedAttendees.reduce((max, a) => Math.max(max, a.impactMultiplier), 0);
+      const baseMeetingWeight = Math.min(1.0, maxImpact);
+      finalMeetingWeight = Math.min(1.0, baseMeetingWeight * importanceWeight);
+    } else {
+      // Fallback when attendee list is omitted: derive directly from importance, flexibility, and proximity
+      const baseByImportance: Record<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL', number> = {
+        CRITICAL: 0.95,
+        HIGH: 0.80,
+        MEDIUM: 0.55,
+        LOW: 0.25,
+      };
+      let weight = baseByImportance[meetingImportance] ?? 0.4;
+      if (meetingFlexibility === 'RIGID') weight = Math.min(1.0, weight + 0.1);
+      else if (meetingFlexibility === 'FLEXIBLE') weight = Math.max(0, weight - 0.15);
+      if (meetingLeadTimeMinutes > 0 && meetingLeadTimeMinutes < 180) {
+        weight = Math.min(1.0, weight + 0.1);
+      }
+      finalMeetingWeight = Math.max(0, Math.min(1.0, weight));
+    }
 
     // 4. Determine cancellation flexibility
     const cancellationFlexibility = this.getCancellationFlexibility(

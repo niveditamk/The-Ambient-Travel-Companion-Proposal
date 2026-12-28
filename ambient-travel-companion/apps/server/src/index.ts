@@ -27,11 +27,16 @@ import { mlRoutes } from './routes/ml.routes.js';
 import { analyticsRoutes } from './routes/analytics.routes.js';
 import { hybridWorkflowRoutes } from './routes/hybrid-workflow.routes.js';
 import { researchRoutes } from './routes/research.routes.js';
+import { customerRoutes } from './routes/customer.routes.js';
+import { adminRoutes } from './routes/admin.routes.js';
 import { initSSE } from './sse/flight-events.js';
+import { PersistentEventWorker } from './services/event-worker.service.js';
+import { validateSecuritySecretsInProduction } from './services/security.service.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
     db: ReturnType<typeof createDatabase>;
+    eventWorker: PersistentEventWorker;
   }
 }
 
@@ -42,10 +47,15 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
 };
 
 export async function buildApp() {
+  validateSecuritySecretsInProduction();
   const db = createDatabase();
   await initializeDatabase(db);
   await ensureDefaultUsers(db);
@@ -57,7 +67,26 @@ export async function buildApp() {
     },
   });
 
-  await app.register(cors, { origin: true, credentials: true });
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      const allowed = new Set([
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:5174',
+        'http://127.0.0.1:5174',
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'http://localhost:3001',
+        'http://127.0.0.1:3001',
+        'http://127.0.0.1:3115',
+        ...(process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean),
+      ]);
+      if (allowed.has(origin)) return cb(null, true);
+      return cb(new Error(`Origin ${origin} not permitted by ATC CORS policy`), false);
+    },
+    credentials: true,
+  });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(rateLimit, {
     max: Number(process.env.RATE_LIMIT_MAX || '5000'),
@@ -71,7 +100,7 @@ export async function buildApp() {
         description: 'Enterprise Agentic AI Travel Disruption Management Platform (Fastify + Drizzle SQLite + ADK + Python ML)',
         version: '0.1.0',
       },
-      servers: [{ url: 'http://127.0.0.1:3001', description: 'Local ATC Server' }],
+      servers: [{ url: 'http://127.0.0.1:3000', description: 'Local ATC Server' }],
     },
   });
   await app.register(swaggerUi, {
@@ -79,6 +108,8 @@ export async function buildApp() {
     uiConfig: { docExpansion: 'list', deepLinking: false },
   });
   app.decorate('db', db);
+  const eventWorker = new PersistentEventWorker(db, Number(process.env.EVENT_WORKER_POLL_MS || '1000'));
+  app.decorate('eventWorker', eventWorker);
 
   await app.register(authRoutes, { prefix: '/api/auth' });
   await app.register(travellerRoutes, { prefix: '/api/travellers' });
@@ -96,27 +127,54 @@ export async function buildApp() {
   await app.register(analyticsRoutes, { prefix: '/api/analytics' });
   await app.register(hybridWorkflowRoutes, { prefix: '/api/workflow' });
   await app.register(researchRoutes, { prefix: '/api/research' });
+  await app.register(customerRoutes, { prefix: '/api/customer' });
+  await app.register(adminRoutes, { prefix: '/api/admin' });
 
   initSSE(app, db);
 
-  // Serve built dashboard assets when present (used in standalone / desktop .exe mode)
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const dashboardDist = process.env.DASHBOARD_DIST_DIR
-    ? path.resolve(process.env.DASHBOARD_DIST_DIR)
-    : path.resolve(__dirname, '../../dashboard/dist');
+  await eventWorker.recoverOnStartup();
+  const autoStartWorker =
+    process.env.DISABLE_EVENT_WORKER !== 'true' &&
+    (process.env.VITEST !== 'true' || process.env.ENABLE_EVENT_WORKER === 'true');
+  if (autoStartWorker) {
+    eventWorker.start();
+    const startupTrigger = setTimeout(() => {
+      void eventWorker.trigger();
+    }, 100);
+    app.addHook('onClose', async () => {
+      clearTimeout(startupTrigger);
+    });
+  }
+  app.addHook('onClose', async () => {
+    eventWorker.stop();
+  });
 
-  if (fs.existsSync(path.join(dashboardDist, 'index.html'))) {
+  // Serve built portal assets when present (used in standalone / desktop .exe mode)
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const portalDistCandidates = [
+    process.env.PORTAL_DIST_DIR,
+    process.env.DASHBOARD_DIST_DIR,
+    process.env.ADMIN_DIST_DIR,
+    path.resolve(__dirname, '../../admin-portal/dist'),
+    path.resolve(__dirname, '../../dashboard/dist'),
+  ].filter(Boolean) as string[];
+  const portalDist =
+    portalDistCandidates.find((dir) => fs.existsSync(path.join(path.resolve(dir), 'index.html'))) ||
+    path.resolve(__dirname, '../../admin-portal/dist');
+
+  if (fs.existsSync(path.join(path.resolve(portalDist), 'index.html'))) {
+    const resolvedPortalDist = path.resolve(portalDist);
     app.setNotFoundHandler((request, reply) => {
       if (request.url.startsWith('/api')) {
         return reply.code(404).send({ success: false, error: 'API endpoint not found' });
       }
       const cleanPath = request.url.split('?')[0] || '/';
-      const candidate = path.normalize(path.join(dashboardDist, cleanPath));
-      if (candidate.startsWith(dashboardDist) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const candidate = path.normalize(path.join(resolvedPortalDist, cleanPath));
+      if (candidate.startsWith(resolvedPortalDist) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
         const ext = path.extname(candidate);
         return reply.type(MIME_TYPES[ext] || 'application/octet-stream').send(fs.createReadStream(candidate));
       }
-      return reply.type('text/html; charset=utf-8').send(fs.createReadStream(path.join(dashboardDist, 'index.html')));
+      return reply.type('text/html; charset=utf-8').send(fs.createReadStream(path.join(resolvedPortalDist, 'index.html')));
     });
   }
 
@@ -141,7 +199,7 @@ const isDirectRun =
 if (isDirectRun) {
   const start = async () => {
     const app = await buildApp();
-    const port = parseInt(process.env.PORT || '3001', 10);
+    const port = parseInt(process.env.PORT || '3000', 10);
     const address = await app.listen({ port, host: process.env.HOST || '0.0.0.0' });
     console.log(`ATC Server listening at ${address}`);
 

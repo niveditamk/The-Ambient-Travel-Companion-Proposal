@@ -1,0 +1,41 @@
+{
+  "name": "Scenario A: Minor flight delay (30 min, weather)",
+  "description": "Minor flight delay of 30 minutes due to weather conditions",
+  "tripId": "trip-test-a",
+  "flightLegs": [
+    {
+      "flightNumber": "AA100",
+      "tripId": "trip-test-a",
+      "status": "DELAYED",
+      "delayMinutes": 30,
+      "delayReason": "Weather - thunderstorms en route",
+      "scheduledDeparture": "2024-01-15T10:00:00Z",
+      "scheduledArrival": "2024-01-15T13:30:00Z",
+      "actualDeparture": "2024-01-15T10:00:00Z",
+      "actualArrival": "2024-01-15T13:30:00Z",
+      "origin": "SFO",
+      "destination": "JFK",
+      "gate": "B22",
+      "terminal": "4",
+      "equipment": "Boeing 777-300ER"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting-a1",
+      "tripId": "trip-test-a",
+      "title": "Team Sync",
+      "importance": "MEDIUM",
+      "flexibility": "SOMEWHAT_FLEXIBLE",
+      "attendees": [
+        {"name": "John Doe", "email": "john@example.com", "isExecutive": false}
+      ]
+    }
+  ],
+  "expectedOutcome": {
+    "policy": "NORMAL",
+    "pArriveByDeadline": 0.85,
+    "pMakeNextLeg": 0.90,
+    "notificationQuality": "high"
+  }
+}

@@ -15,7 +15,10 @@ export async function ensureDatabaseSchema(client: Client): Promise<void> {
       password_hash TEXT,
       first_name TEXT,
       last_name TEXT,
+      phone TEXT,
       role TEXT DEFAULT 'TRAVELLER',
+      email_verified INTEGER NOT NULL DEFAULT 0,
+      verification_token_hash TEXT,
       created_at INTEGER,
       updated_at INTEGER
     )`,
@@ -23,6 +26,7 @@ export async function ensureDatabaseSchema(client: Client): Promise<void> {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id),
       token_hash TEXT NOT NULL UNIQUE,
+      portal_scope TEXT NOT NULL DEFAULT 'legacy',
       remember_me INTEGER NOT NULL DEFAULT 0,
       expires_at INTEGER NOT NULL,
       revoked_at INTEGER,
@@ -45,6 +49,7 @@ export async function ensureDatabaseSchema(client: Client): Promise<void> {
       last_name TEXT NOT NULL,
       email TEXT NOT NULL,
       phone TEXT,
+      automation_mode TEXT NOT NULL DEFAULT 'AI_ASSISTED',
       preferences TEXT,
       created_at INTEGER,
       updated_at INTEGER
@@ -157,6 +162,13 @@ export async function ensureDatabaseSchema(client: Client): Promise<void> {
       trip_id TEXT NOT NULL REFERENCES trips(id),
       type TEXT NOT NULL,
       data TEXT NOT NULL,
+      sequence_number INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      max_retries INTEGER NOT NULL DEFAULT 3,
+      next_retry_at INTEGER,
+      last_error TEXT,
+      workflow_instance_id TEXT,
       processed INTEGER DEFAULT 0,
       processed_at INTEGER,
       idempotency_key TEXT UNIQUE,
@@ -798,9 +810,84 @@ export async function ensureDatabaseSchema(client: Client): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS exp_trial_results_exp_idx ON experiment_trial_results(experiment_id)`,
     `CREATE INDEX IF NOT EXISTS exp_trial_results_scen_idx ON experiment_trial_results(scenario_id)`,
+    `CREATE TABLE IF NOT EXISTS bookings (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT NOT NULL REFERENCES users(id),
+      trip_id TEXT NOT NULL REFERENCES trips(id),
+      booking_reference TEXT NOT NULL,
+      booking_type TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'CONFIRMED',
+      total_amount REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'USD',
+      details_json TEXT,
+      created_at INTEGER,
+      updated_at INTEGER
+    )`,
+    `CREATE INDEX IF NOT EXISTS bookings_customer_idx ON bookings(customer_id)`,
+    `CREATE INDEX IF NOT EXISTS bookings_trip_idx ON bookings(trip_id)`,
+    `CREATE TABLE IF NOT EXISTS ai_conversations (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT NOT NULL REFERENCES users(id),
+      trip_id TEXT REFERENCES trips(id),
+      role TEXT NOT NULL,
+      message TEXT NOT NULL,
+      metadata_json TEXT,
+      created_at INTEGER
+    )`,
+    `CREATE INDEX IF NOT EXISTS ai_conversations_customer_idx ON ai_conversations(customer_id)`,
+    `CREATE INDEX IF NOT EXISTS ai_conversations_trip_idx ON ai_conversations(trip_id)`,
   ];
 
   for (const sql of statements) {
     await client.execute(sql);
   }
+
+  // Upgrade existing events table in-place with persistent queue columns if missing
+  const eventColsRes = await client.execute(`PRAGMA table_info(events)`);
+  const existingCols = new Set(eventColsRes.rows.map((r) => String(r.name)));
+  const alterEventCols: Array<[string, string]> = [
+    ['sequence_number', 'INTEGER NOT NULL DEFAULT 0'],
+    ['status', "TEXT NOT NULL DEFAULT 'PENDING'"],
+    ['retry_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['max_retries', 'INTEGER NOT NULL DEFAULT 3'],
+    ['next_retry_at', 'INTEGER'],
+    ['last_error', 'TEXT'],
+    ['workflow_instance_id', 'TEXT'],
+  ];
+  for (const [col, def] of alterEventCols) {
+    if (!existingCols.has(col)) {
+      await client.execute(`ALTER TABLE events ADD COLUMN ${col} ${def}`);
+    }
+  }
+  await client.execute(`CREATE INDEX IF NOT EXISTS events_status_idx ON events(status)`);
+
+  // Safe idempotent column additions for existing customer-ownership tables
+  const ensureColumns = async (table: string, cols: Array<[string, string]>) => {
+    const info = await client.execute(`PRAGMA table_info(${table})`);
+    const existing = new Set(info.rows.map((r) => String(r.name)));
+    for (const [col, def] of cols) {
+      if (!existing.has(col)) {
+        await client.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+      }
+    }
+  };
+  await ensureColumns('users', [
+    ['phone', 'TEXT'],
+    ['email_verified', 'INTEGER NOT NULL DEFAULT 0'],
+    ['verification_token_hash', 'TEXT'],
+  ]);
+  await ensureColumns('sessions', [['portal_scope', "TEXT NOT NULL DEFAULT 'legacy'"]]);
+  await ensureColumns('travellers', [['automation_mode', "TEXT NOT NULL DEFAULT 'AI_ASSISTED'"]]);
+  await ensureColumns('trips', [['customer_id', 'TEXT REFERENCES users(id)']]);
+  await ensureColumns('recovery_plans', [['customer_id', 'TEXT REFERENCES users(id)']]);
+  await ensureColumns('notifications', [
+    ['customer_id', 'TEXT REFERENCES users(id)'],
+    ['is_read', 'INTEGER NOT NULL DEFAULT 0'],
+  ]);
+  await ensureColumns('recovery_expenses', [['customer_id', 'TEXT REFERENCES users(id)']]);
+  await client.execute(`CREATE INDEX IF NOT EXISTS trips_customer_id_idx ON trips(customer_id)`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS notifications_customer_id_idx ON notifications(customer_id)`);
+  await client.execute(`CREATE INDEX IF NOT EXISTS recovery_plans_customer_id_idx ON recovery_plans(customer_id)`);
 }

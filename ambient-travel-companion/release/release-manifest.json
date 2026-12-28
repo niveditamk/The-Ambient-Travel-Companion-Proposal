@@ -1,0 +1,18 @@
+﻿{
+    "builtAt":  "2026-12-27T21:13:49.8783201+05:30",
+    "version":  "0.2.0",
+    "executables":  [
+                        "ATC-Customer.exe",
+                        "ATC-Admin.exe",
+                        "ATC.exe",
+                        "Launch-Ambient-Travel-Companion.cmd"
+                    ],
+    "product":  "Ambient Travel Companion Dual-Portal Suite",
+    "signatureStatus":  "NotSigned",
+    "modeBuilt":  "admin",
+    "requirements":  [
+                         "Node.js 22 LTS",
+                         "Python 3.11 + apps/ml-service/.venv",
+                         "Optional: Ollama gemma2:9b-instruct-q4_0"
+                     ]
+}

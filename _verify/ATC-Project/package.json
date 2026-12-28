@@ -1,0 +1,26 @@
+{
+  "name": "atc-project",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ambient Travel Companion — Source-Code-Only Dual-Portal Platform (Customer Website, Admin Website, Fastify Backend, Python ML Service)",
+  "scripts": {
+    "setup": "node scripts/atc-cli.js setup",
+    "build": "node scripts/atc-cli.js build",
+    "typecheck": "node scripts/atc-cli.js typecheck",
+    "dev": "node scripts/atc-cli.js dev",
+    "customer": "node scripts/atc-cli.js customer",
+    "admin": "node scripts/atc-cli.js admin",
+    "backend": "node scripts/atc-cli.js backend",
+    "ml": "node scripts/atc-cli.js ml",
+    "test": "node scripts/atc-cli.js test",
+    "test:ml": "node scripts/atc-cli.js test:ml",
+    "test:e2e": "node scripts/atc-cli.js test:e2e",
+    "train:ml": "node scripts/atc-cli.js train:ml",
+    "eval:ml": "node scripts/atc-cli.js eval:ml",
+    "stop": "node scripts/atc-cli.js stop"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

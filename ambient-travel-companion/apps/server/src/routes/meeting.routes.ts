@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import { meetings, attendees } from '../db/schema.js';
 import { nanoid } from 'nanoid';
+import { assertTripOwnership, authenticateRequest, isCustomerRole } from '../middleware/auth.js';
 
 const createMeetingSchema = z.object({
   tripId: z.string().min(1, 'Trip ID required'),
@@ -27,7 +28,10 @@ const addAttendeeSchema = z.object({
 export async function meetingRoutes(app: FastifyInstance) {
   // POST /meetings - Create a new meeting
   app.post('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const data = createMeetingSchema.parse(request.body);
+    if (!(await assertTripOwnership(app.db, user, data.tripId, reply, true))) return;
     const id = `mtg-${nanoid(12)}`;
 
     const [result] = await app.db
@@ -55,11 +59,17 @@ export async function meetingRoutes(app: FastifyInstance) {
   });
 
   // GET /meetings?tripId=... - Get meetings for a trip
-  app.get('/', async (request, _reply) => {
+  app.get('/', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const query = request.query as { tripId?: string };
     if (!query.tripId) {
+      if (isCustomerRole(user.role)) {
+        return reply.code(400).send({ success: false, error: 'tripId query parameter required for customer role.' });
+      }
       return { success: true, data: await app.db.select().from(meetings) };
     }
+    if (!(await assertTripOwnership(app.db, user, query.tripId, reply, false))) return;
 
     const result = await app.db
       .select()
@@ -71,6 +81,8 @@ export async function meetingRoutes(app: FastifyInstance) {
 
   // GET /meetings/:id - Get meeting with attendees
   app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
 
     const meeting = await app.db.query.meetings.findFirst({
@@ -81,12 +93,15 @@ export async function meetingRoutes(app: FastifyInstance) {
     if (!meeting) {
       return reply.code(404).send({ success: false, error: 'Meeting not found' });
     }
+    if (!(await assertTripOwnership(app.db, user, meeting.tripId, reply, false))) return;
 
     return { success: true, data: meeting };
   });
 
   // POST /meetings/:id/attendees - Add attendee to meeting
   app.post<{ Params: { id: string } }>('/:id/attendees', async (request, reply) => {
+    const user = await authenticateRequest(app.db, request, reply);
+    if (!user) return;
     const { id } = request.params;
     const data = addAttendeeSchema.parse(request.body);
 
@@ -99,6 +114,7 @@ export async function meetingRoutes(app: FastifyInstance) {
     if (meeting.length === 0) {
       return reply.code(404).send({ success: false, error: 'Meeting not found' });
     }
+    if (!(await assertTripOwnership(app.db, user, meeting[0]!.tripId, reply, true))) return;
 
     const [result] = await app.db
       .insert(attendees)

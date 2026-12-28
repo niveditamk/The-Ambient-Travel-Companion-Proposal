@@ -60,7 +60,7 @@ export interface ApprovalRecord {
   respondedBy?: string;
   auditLog: Array<{
     timestamp: number;
-    action: 'RESPONDED' | 'EXPIRED' | 'AUTO_EXECUTED';
+    action: 'CREATED' | 'RESPONDED' | 'AUTO_APPROVED' | 'REJECTED' | 'EXPIRED' | 'AUTO_EXECUTED';
     actor: string;
     details: string;
   }>;
@@ -215,7 +215,7 @@ export function addResponse(
   const updatedResponses = [...approval.responses, newResponse];
 
   // Update approval
-  const updatedApproval = {
+  const updatedApproval: ApprovalRecord = {
     ...approval,
     responses: updatedResponses,
     auditLog: [
@@ -264,7 +264,7 @@ function rejectApproval(
   const now = Date.now();
 
   // Update approval status
-  const updatedApproval = {
+  const updatedApproval: ApprovalRecord = {
     ...approval,
     status: ApprovalStatus.REJECTED,
     respondedAt: now,

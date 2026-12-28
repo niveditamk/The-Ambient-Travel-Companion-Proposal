@@ -19,11 +19,19 @@ export { RecoveryPlanningAgent, type RecoveryPlanningInput, type RecoveryPlannin
 export { NotificationNegotiationAgent, type NotificationNegotiationInput, type NotificationNegotiationOutput } from './agents/notification-negotiation-agent.js';
 export { AnalyticsIntelligenceAgent, type AnalyticsIntelligenceInput, type AnalyticsIntelligenceOutput } from './agents/analytics-intelligence-agent.js';
 
-// ADK Integration Guide
-// The root agent and runner are defined in src/adk/root-agent.ts
-// for Google ADK 2.5.0 integration. See that file for the full specification.
-// export { rootAgent } from './adk/root-agent';
-// export { createRunner } from './adk/root-agent';
+export {
+  rootAgent,
+  buildRootAdkAgent,
+  createRunner,
+  runAdkPipeline,
+  timeAgentTool,
+  riskAgentTool,
+  impactAgentTool,
+  connectionAgentTool,
+  type AdkAgentTelemetry,
+  type AdkPipelineInput,
+  type AdkPipelineResult,
+} from './adk/root-agent.js';
 
 // Type exports for agent inputs/outputs
 export type { 

@@ -1,4 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import {
+  TimeAgent,
+  RiskAgent,
+  ImpactAgent,
+  ConnectionAgent,
+  RecoveryPlanningAgent,
+  NotificationNegotiationAgent,
+  AnalyticsIntelligenceAgent,
+} from '../../../packages/agents';
 
 // Time Agent - static run method
 describe('Agent Contract Tests - TimeAgent', () => {
@@ -16,7 +25,6 @@ describe('Agent Contract Tests - TimeAgent', () => {
   });
 
   it('should compute valid probability outputs using static run', async () => {
-    const { TimeAgent } = await import('../../../packages/agents');
     const result = await TimeAgent.run({
       estimatedArrival: '2024-01-15T14:00:00Z',
       remainingFlightMinutes: 90,
@@ -37,7 +45,6 @@ describe('Agent Contract Tests - TimeAgent', () => {
   });
 
   it('should produce P10, P50, P90 estimates using static run', async () => {
-    const { TimeAgent } = await import('../../../packages/agents');
     const result = await TimeAgent.run({
       estimatedArrival: '2024-01-15T14:00:00Z',
       remainingFlightMinutes: 120,
@@ -56,7 +63,6 @@ describe('Agent Contract Tests - TimeAgent', () => {
 
 describe('Agent Contract Tests - RiskAgent', () => {
   it('should produce risk multiplier in [1.0, 2.0] using static run', async () => {
-    const { RiskAgent } = await import('../../../packages/agents');
     const result = await RiskAgent.run({
       weatherConditions: 'storm',
       delayTrend: 'increasing',
@@ -71,7 +77,6 @@ describe('Agent Contract Tests - RiskAgent', () => {
   });
 
   it('should produce valid rationale using static run', async () => {
-    const { RiskAgent } = await import('../../../packages/agents');
     const result = await RiskAgent.run({
       weatherConditions: 'clear',
       delayTrend: 'stable',
@@ -85,7 +90,6 @@ describe('Agent Contract Tests - RiskAgent', () => {
 
 describe('Agent Contract Tests - ImpactAgent', () => {
   it('should produce meetingWeight in [0, 1] using static run', async () => {
-    const { ImpactAgent } = await import('../../../packages/agents');
     const result = await ImpactAgent.run({
       meetingImportance: 'HIGH',
       meetingFlexibility: 'FLEXIBLE',
@@ -102,7 +106,6 @@ describe('Agent Contract Tests - ImpactAgent', () => {
   });
 
   it('should produce valid output structure using static run', async () => {
-    const { ImpactAgent } = await import('../../../packages/agents');
     const result = await ImpactAgent.run({
       meetingImportance: 'MEDIUM',
       meetingFlexibility: 'RIGID',
@@ -116,7 +119,6 @@ describe('Agent Contract Tests - ImpactAgent', () => {
 
 describe('Agent Contract Tests - ConnectionAgent', () => {
   it('should produce pMakeNextLeg in [0, 1] using static run', async () => {
-    const { ConnectionAgent } = await import('../../../packages/agents');
     const result = await ConnectionAgent.run({
       arrivalDistribution: {
         medianMinutes: 60,
@@ -138,7 +140,6 @@ describe('Agent Contract Tests - ConnectionAgent', () => {
   });
 
   it('should produce valid risk level using static run', async () => {
-    const { ConnectionAgent } = await import('../../../packages/agents');
     const result = await ConnectionAgent.run({
       arrivalDistribution: { medianMinutes: 30, p10Minutes: 20, p90Minutes: 80 },
       airportMinConnectionTime: 30,
@@ -154,7 +155,6 @@ describe('Agent Contract Tests - ConnectionAgent', () => {
 
 describe('Agent Contract Tests - Agents 6, 7, 8', () => {
   it('RecoveryPlanningAgent ranks options and enforces valid utility/quorum', async () => {
-    const { RecoveryPlanningAgent } = await import('../../../packages/agents');
     const result = await RecoveryPlanningAgent.run({
       tripId: 'TRIP-UNIT-1',
       origin: 'SFO',
@@ -174,7 +174,6 @@ describe('Agent Contract Tests - Agents 6, 7, 8', () => {
   });
 
   it('NotificationNegotiationAgent produces <=120-word copy and reward metrics', async () => {
-    const { NotificationNegotiationAgent } = await import('../../../packages/agents');
     const result = await NotificationNegotiationAgent.run({
       tripId: 'TRIP-UNIT-1',
       travellerName: 'Alex Mercer',
@@ -193,7 +192,6 @@ describe('Agent Contract Tests - Agents 6, 7, 8', () => {
   });
 
   it('AnalyticsIntelligenceAgent aggregates delay, airline, and policy breakdown', async () => {
-    const { AnalyticsIntelligenceAgent } = await import('../../../packages/agents');
     const result = await AnalyticsIntelligenceAgent.run({
       flights: [
         { airline: 'United', departureAirport: 'SFO', arrivalAirport: 'JFK', delayMinutes: 90, status: 'DELAYED' },
