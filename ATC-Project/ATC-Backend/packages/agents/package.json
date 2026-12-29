@@ -22,7 +22,6 @@
     "zod": "^3.23.0"
   },
   "devDependencies": {
-    "@google/adk-devtools": "^2.5.0",
     "typescript": "^5.9.3",
     "vitest": "^2.1.0"
   }
